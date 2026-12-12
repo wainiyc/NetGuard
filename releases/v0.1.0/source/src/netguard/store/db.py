@@ -38,7 +38,12 @@ CREATE TABLE IF NOT EXISTS devices (
     last_seen   INTEGER,
     trusted     INTEGER DEFAULT 0,
     alias       TEXT DEFAULT '',
-    note        TEXT DEFAULT ''
+    note        TEXT DEFAULT '',
+    ai_type     TEXT DEFAULT '',
+    ai_type_reason TEXT DEFAULT '',
+    ai_type_confidence TEXT DEFAULT '',
+    ai_fingerprint TEXT DEFAULT '',
+    ai_profiled_ts INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_devices_last ON devices(last_seen);
 
@@ -163,6 +168,31 @@ class Store(object):
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.executescript(SCHEMA)
             self._conn.commit()
+            self._migrate()
+
+    def _migrate(self):
+        """老库补列。CREATE TABLE IF NOT EXISTS 不会给已有表加字段。"""
+        with self._lock:
+            cols = set()
+            try:
+                for row in self._conn.execute("PRAGMA table_info(devices)"):
+                    cols.add(row[1])
+            except sqlite3.Error:
+                return
+            additions = (
+                ("ai_type", "TEXT DEFAULT ''"),
+                ("ai_type_reason", "TEXT DEFAULT ''"),
+                ("ai_type_confidence", "TEXT DEFAULT ''"),
+                ("ai_fingerprint", "TEXT DEFAULT ''"),
+                ("ai_profiled_ts", "INTEGER DEFAULT 0"),
+            )
+            for name, ddl in additions:
+                if name not in cols:
+                    try:
+                        self._conn.execute("ALTER TABLE devices ADD COLUMN %s %s" % (name, ddl))
+                    except sqlite3.Error:
+                        pass
+            self._conn.commit()
 
     def close(self):
         with self._lock:
@@ -254,6 +284,23 @@ class Store(object):
 
     def get_device(self, mac):
         return self.query_one("SELECT * FROM devices WHERE mac=?", (mac,))
+
+    def list_devices_for_profiling(self, limit=4):
+        """取还没做过 AI 类型识别的设备（含特征变化后需重算的）。"""
+        return self.query(
+            "SELECT * FROM devices WHERE ai_profiled_ts=0 OR ai_fingerprint='' "
+            "ORDER BY last_seen DESC LIMIT ?", (limit,))
+
+    def set_device_ai_profile(self, mac, type_name, reason, confidence, fingerprint):
+        self.execute(
+            "UPDATE devices SET ai_type=?, ai_type_reason=?, ai_type_confidence=?, "
+            "ai_fingerprint=?, ai_profiled_ts=? WHERE mac=?",
+            (type_name, reason or "", confidence or "", fingerprint, util.now_ts(), mac))
+
+    def clear_device_ai_profile(self, mac):
+        self.execute(
+            "UPDATE devices SET ai_type='', ai_type_reason='', ai_type_confidence='', "
+            "ai_fingerprint='', ai_profiled_ts=0 WHERE mac=?", (mac,))
 
     def set_device_trust(self, mac, trusted, alias=None, note=None):
         sets = ["trusted=?"]

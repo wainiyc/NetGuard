@@ -150,6 +150,10 @@ DEFAULTS = {
         "max_tokens": 700,
         # 脱敏：主机名编号化、公网 IP 打码、内网 IP 与厂商照发
         "desensitize": True,
+        # 设备类型识别：只对新增/特征变化的设备调用，失败不影响主流程
+        "device_profile_enabled": True,
+        "device_profile_per_round": 4,
+        "device_profile_timeout_seconds": 10,
     },
     "web": {
         "host": "0.0.0.0",

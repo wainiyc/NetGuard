@@ -12,6 +12,13 @@
 <!-- 登录 / 首次设置口令 -->
 <div id="login" class="login hidden">
   <div class="login-card">
+    <div class="login-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2.5 20 6v5.5c0 5-3.3 8.6-8 10-4.7-1.4-8-5-8-10V6l8-3.5Z"/>
+        <path d="m8.7 12.2 2.2 2.2 4.4-4.5"/>
+      </svg>
+    </div>
     <div class="login-brand">NetGuard</div>
     <div class="login-sub" id="loginSub">家庭网络入侵监测</div>
     <form id="loginForm" autocomplete="off">
@@ -28,7 +35,13 @@
 <div id="app" class="app hidden">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <span class="brand-dot"></span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2.5 20 6v5.5c0 5-3.3 8.6-8 10-4.7-1.4-8-5-8-10V6l8-3.5Z"/>
+          <path d="m8.7 12.2 2.2 2.2 4.4-4.5"/>
+        </svg>
+      </span>
       <span class="brand-name">NetGuard</span>
     </div>
     <nav class="nav" id="nav">
@@ -55,7 +68,8 @@
       <h1 class="page-title" id="pageTitle">总览</h1>
       <div class="topbar-right">
         <span class="updated" id="updated">加载中…</span>
-        <button class="btn btn-ghost btn-sm" id="refreshBtn">刷新</button>
+        <span class="status-pill"><span class="dot"></span>监测中</span>
+        <button class="btn btn-sm" id="refreshBtn">⟳ 立即扫描</button>
       </div>
     </header>
 

@@ -43,6 +43,7 @@ class Engine(object):
         self._lock = threading.Lock()
         self.last_snapshot = {}
         self._stop = threading.Event()
+        self._profile_lock = threading.Lock()
 
     # -- 快照 -------------------------------------------------------------
     @property
@@ -144,7 +145,58 @@ class Engine(object):
             "overview": _safe_overview(self.store, lan_snapshot, host_snapshot, site_snapshot, ts),
         }
         self._write_snapshot(snapshot)
+        # 设备类型识别丢到后台线程：AI 慢/失败都不能拖住扫描与告警
+        self.profile_devices_async()
         return snapshot
+
+    # -- 设备类型识别 -----------------------------------------------------
+    def profile_devices_async(self):
+        """后台补识别新增或特征变化的设备；同一时刻只跑一个任务。"""
+        if not self.ai.enabled or not self.cfg.get("ai.device_profile_enabled", True):
+            return False
+        if not self._profile_lock.acquire(False):
+            return False
+
+        def worker():
+            try:
+                limit = util.safe_int(
+                    self.cfg.get("ai.device_profile_per_round", 4), 4)
+                devices = self.store.list_devices_for_profiling(max(1, min(20, limit)))
+                for device in devices:
+                    if self._stop.is_set():
+                        break
+                    try:
+                        result = self.ai.profile_device(device)
+                        if result:
+                            self.store.set_device_ai_profile(
+                                device["mac"], result["type"], result["reason"],
+                                result["confidence"], result["fingerprint"])
+                    except Exception as exc:  # noqa: BLE001 单台失败跳过
+                        if self.log:
+                            self.log.warning("设备 %s 类型识别失败：%s",
+                                             device.get("mac"), exc)
+            finally:
+                self._profile_lock.release()
+
+        threading.Thread(target=worker, name="netguard-device-profile", daemon=True).start()
+        return True
+
+    def profile_device_now(self, mac):
+        """看板手动触发单台识别；同步返回结果，便于界面立即反馈。"""
+        device = self.store.get_device(mac)
+        if not device:
+            return {"ok": False, "error": "找不到这台设备"}
+        if not self.ai.enabled:
+            return {"ok": False, "error": "AI 研判没有启用，请先到设置页配置 DeepSeek。"}
+        # 先清掉旧结果，确保这次是重新推断而不是复用缓存
+        self.store.clear_device_ai_profile(mac)
+        result = self.ai.profile_device(device)
+        if not result:
+            return {"ok": False, "error": self.ai.last_error or "AI 没有返回可用结果"}
+        self.store.set_device_ai_profile(
+            mac, result["type"], result["reason"], result["confidence"],
+            result["fingerprint"])
+        return {"ok": True, "data": dict(device, **result)}
 
     # -- 断线补偿 ---------------------------------------------------------
     def compensate_outage(self):

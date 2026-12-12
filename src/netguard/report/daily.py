@@ -165,41 +165,62 @@ class DailyReport(object):
 
     # -- 文案 -------------------------------------------------------------
     def render_push_text(self, payload):
-        """推送正文，控制在 600 字以内。"""
+        """推送正文：Markdown + 表情分层排版，控制在配置的字数以内。"""
         data = payload["data"]
         alerts = data["alerts"]
-        lines = []
-        lines.append("NetGuard 日报 %s" % payload["day"])
-        lines.append("设备：峰值 %d 台，新增 %d，离线 %d" % (
-            data["peak_online"], data["new_device_count"], data["offline_count"]))
-        lines.append("告警：高危 %d / 注意 %d / 提示 %d" % (
-            alerts.get("high", 0), alerts.get("notice", 0), alerts.get("info", 0)))
+        high = alerts.get("high", 0)
+        notice = alerts.get("notice", 0)
+        info = alerts.get("info", 0)
+        verdict = ("🚨 **有高危告警，今天优先处理**" if high else
+                   "⚠️ **有需要注意的变化**" if notice else
+                   "✅ **昨天一切正常，家里网络很安稳**")
+
+        lines = [
+            "## 📊 NetGuard 日报 · %s" % payload["day"],
+            "",
+            verdict,
+            "",
+            "---",
+            "",
+            "### 📈 关键数据",
+            "- 🖥️ 在线设备峰值：**%d** 台" % data["peak_online"],
+            "- 🆕 新增 **%d** 台 ／ 📴 离线 **%d** 台" % (
+                data["new_device_count"], data["offline_count"]),
+            "- 🔔 告警：🔴 高危 %d ／ 🟡 注意 %d ／ 🟢 提示 %d" % (
+                high, notice, info),
+        ]
         peak = data.get("traffic_peak") or {}
         if peak.get("hour"):
-            lines.append("流量峰值：%s（%s）" % (
+            lines.append("- 🌊 流量峰值：%s（%s）" % (
                 peak["hour"][-5:], util.human_bytes(peak.get("bytes", 0))))
         if data.get("site_top3"):
-            lines.append("站点异常：" + "、".join(
-                "%s %d 次" % (item["name"], item["count"]) for item in data["site_top3"]))
+            lines.append("- 🌐 站点异常：" + "、".join(
+                "%s %d 次" % (item["name"], item["count"])
+                for item in data["site_top3"]))
         if data.get("night_deferred"):
-            lines.append("夜间推迟告警 %d 条（已并入本日报）" % data["night_deferred"])
+            lines.append("- 🌙 夜间推迟告警 %d 条，已并入本日报" % data["night_deferred"])
 
         compare = payload.get("compare") or {}
         if compare.get("flagged"):
-            lines.append("对比上周同日：" + "；".join(compare.get("notes", [])))
+            lines.extend(["", "📅 **对比上周同日**",
+                          "> " + "；".join(compare.get("notes", []))])
 
-        ai = payload.get("ai")
-        if ai and ai.get("summary"):
-            lines.append("AI 总结：%s" % ai["summary"])
-            if ai.get("notice"):
-                lines.append("今日注意：%s" % ai["notice"])
-        lines.append("完整排查步骤见看板日报页。")
-
+        ai = payload.get("ai") or {}
+        if ai.get("summary"):
+            lines.extend([
+                "", "---", "", "### 🤖 AI 今日提醒",
+                util.truncate(str(ai["summary"]), 150),
+            ])
+        if ai.get("notice"):
+            lines.append("📌 注意：%s" % util.truncate(str(ai["notice"]), 60))
+        lines.extend([
+            "", "---", "",
+            "📊 看板：[打开 NetGuard](http://<本机内网IP>:%s)" %
+            self.cfg.get("web.port", 8765),
+        ])
         text = "\n".join(lines)
         limit = util.safe_int(self.cfg.get("report.push_max_chars", 600), 600)
-        if len(text) > limit:
-            text = text[: limit - 1] + "…"
-        return text
+        return util.truncate(text, limit)
 
     # -- 推送 -------------------------------------------------------------
     def generate_and_push(self, day=None):

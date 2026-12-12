@@ -117,22 +117,80 @@ class DingTalkSender(object):
         return False, "none", err
 
     # -- 文案 -------------------------------------------------------------
+    @staticmethod
+    def _ai_brief(alert):
+        """从告警记录里取一句 AI 研判，失败则留空。"""
+        raw = alert.get("ai")
+        if not raw:
+            return ""
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                return ""
+        if not isinstance(raw, dict):
+            return ""
+        return util.truncate(str(raw.get("cause") or raw.get("risk") or ""), 60)
+
+    def _dashboard_url(self):
+        port = self.cfg.get("web.port", 8765)
+        return "http://<本机内网IP>:%s" % port
+
     def build_alert_text(self, alerts, keyword=""):
-        """把同轮多条告警合并成一条一屏内能看完的消息。"""
-        lines = []
-        header = "NetGuard 监测告警"
-        if keyword:
-            header = "%s %s" % (keyword, header)
-        lines.append("### %s" % header)
-        lines.append("")
-        for alert in alerts[:8]:
-            badge = LEVEL_BADGE.get(alert.get("level", 1), "🟢 提示")
-            lines.append("- %s **%s**" % (badge, alert.get("title", "")))
-            if alert.get("count", 1) > 1:
-                lines.append("  累计 %d 次" % alert["count"])
+        """把同轮多条告警合并成一条层次清晰、一屏能看完的 Markdown 消息。"""
+        alerts = alerts or []
+        levels = [util.safe_int(a.get("level"), 1) for a in alerts]
+        if 3 in levels:
+            verdict = "🚨 **有高危异常，建议立即处理**"
+        elif 2 in levels:
+            verdict = "⚠️ **有需要注意的异常，白天处理也来得及**"
+        else:
+            verdict = "✅ **本轮只有提示级事件，留意即可**"
+
+        lines = [
+            "## 🛡️ NetGuard 家庭网络告警",
+            "",
+            verdict,
+            "",
+            "---",
+            "",
+            "### 📋 本轮明细",
+        ]
+        for index, alert in enumerate(alerts[:8], 1):
+            badge = LEVEL_BADGE.get(util.safe_int(alert.get("level"), 1), "🟢 提示")
+            lines.append("%d. %s **%s**" % (index, badge, alert.get("title", "")))
+            count = util.safe_int(alert.get("count"), 1)
+            if count > 1:
+                lines.append("   - 🔁 累计 %d 次" % count)
+            brief = self._ai_brief(alert)
+            if brief:
+                lines.append("   - 🤖 AI 研判：%s" % brief)
         if len(alerts) > 8:
-            lines.append("- …另有 %d 条，见看板" % (len(alerts) - 8))
-        lines.append("")
-        lines.append("时间：%s" % util.fmt_ts(util.now_ts()))
-        lines.append("看板：http://<本机内网IP>:%s" % self.cfg.get("web.port", 8765))
-        return "\n".join(lines)
+            lines.append("   - ➕ 另有 %d 条，详见看板" % (len(alerts) - 8))
+        lines.extend([
+            "",
+            "---",
+            "",
+            "⏰ 检测时间：%s" % util.fmt_ts(util.now_ts()),
+            "📊 打开看板：[NetGuard](%s)" % self._dashboard_url(),
+        ])
+        text = "\n".join(lines)
+        if keyword and keyword not in text:
+            text = "**%s**\n\n%s" % (keyword, text)
+        return text
+
+    def build_test_text(self):
+        """设置页「发一条测试消息」使用的友好模板。"""
+        return "\n".join([
+            "## ✅ NetGuard 推送连通测试",
+            "",
+            "如果你在钉钉群里看到这条消息，说明推送通道已经配好了 🎉",
+            "",
+            "---",
+            "",
+            "🛡️ **监测范围**：局域网设备、Ubuntu 主机、宝塔站点",
+            "🔔 **推送内容**：高危告警实时推送、每日 07:30 日报",
+            "🤖 **AI 研判**：配置 DeepSeek 后会在这里附上简要分析",
+            "",
+            "⏰ 发送时间：%s" % util.fmt_ts(util.now_ts()),
+        ])

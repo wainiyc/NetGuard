@@ -26,6 +26,29 @@
   var LEVEL_ICON = { 3: '🔴', 2: '🟡', 1: '🟢' };
   var LEVEL_CLASS = { 3: 'tag-danger', 2: 'tag-warn', 1: 'tag-ok' };
 
+  // 线性图标：同一视觉粗细，避免不同字形的符号在导航里高低不齐
+  var ICON_PATHS = {
+    overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    devices: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M7 9h.01M11 9h6"/>',
+    alerts: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
+    logs: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M8 11h6M11 8v6"/>',
+    reports: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M7 13h4M7 17h9"/>',
+    whitelist: '<path d="M12 2.5 20 6v5.5c0 5-3.3 8.6-8 10-4.7-1.4-8-5-8-10V6l8-3.5Z"/><path d="m8.7 12.2 2.2 2.2 4.4-4.5"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21H9.9v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-2.8-2.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3v-3h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 2.8-2.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V3h4.1v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 2.8 2.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1H21v4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>'
+  };
+
+  function installIcons() {
+    var items = document.querySelectorAll('.nav-item');
+    for (var i = 0; i < items.length; i++) {
+      var slot = items[i].querySelector('.nav-ico');
+      if (!slot) { continue; }
+      var key = items[i].getAttribute('data-page');
+      slot.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        (ICON_PATHS[key] || ICON_PATHS.overview) + '</svg>';
+    }
+  }
+
   // ---------------------------------------------------------------- 工具
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -93,9 +116,27 @@
     container.appendChild(card);
   }
 
+  function cardHead(title, sub, action) {
+    var head = el('div', 'card-head');
+    var left = el('div');
+    left.appendChild(el('div', 'card-title', title));
+    if (sub) { left.appendChild(el('div', 'card-sub', sub)); }
+    head.appendChild(left);
+    if (action) { head.appendChild(action); }
+    return head;
+  }
+
+  function sectionHead(title) {
+    var head = el('div', 'section-head');
+    head.appendChild(el('h3', '', title));
+    head.appendChild(el('span', 'line'));
+    return head;
+  }
+
   function emptyState(container, title, sub, actionText, actionFn) {
     container.innerHTML = '';
     var box = el('div', 'card empty');
+    box.appendChild(el('div', 'empty-icon', '🗂️'));
     box.appendChild(el('div', 'empty-title', title));
     box.appendChild(el('div', 'empty-sub', sub));
     if (actionText) {
@@ -246,7 +287,9 @@
     api('/api/settings').then(function (res) {
       STATE.refreshSeconds = (res.data.web && res.data.web.refresh_seconds) || 30;
     }).catch(function () {});
-    switchPage('overview');
+    var match = /[?&]page=([a-z]+)/.exec(location.search || '');
+    var initial = match && PAGE_TITLES[match[1]] ? match[1] : 'overview';
+    switchPage(initial);
     if (STATE.refreshTimer) { clearInterval(STATE.refreshTimer); }
     STATE.refreshTimer = setInterval(function () {
       loadPage(STATE.page, true);
@@ -274,7 +317,9 @@
 
   // ---------------------------------------------------------------- 指标卡
   function metricCard(name, value, metric, extraClass) {
-    var card = el('div', 'card metric-card' + (extraClass ? ' ' + extraClass : ''));
+    var textValue = /[^\d\s./%]/i.test(String(value));
+    var card = el('div', 'card metric-card' + (textValue ? ' text-value' : '') +
+      (extraClass ? ' ' + extraClass : ''));
     var head = el('div', 'metric-head');
     head.appendChild(el('span', 'metric-name', name));
     var infoBtn = el('button', 'metric-info-btn', '说明');
@@ -340,6 +385,11 @@
     main.appendChild(sub);
     verdict.appendChild(icon);
     verdict.appendChild(main);
+    var meta = el('div', 'verdict-meta');
+    meta.appendChild(el('strong', '', (snapshot && snapshot.elapsed_ms
+      ? (snapshot.elapsed_ms / 1000).toFixed(1) + ' s' : '—')));
+    meta.appendChild(document.createTextNode('本轮耗时'));
+    verdict.appendChild(meta);
     container.appendChild(verdict);
 
     // 断线标黄
@@ -367,7 +417,7 @@
     var deductions = (ov.security_score && ov.security_score.deductions) || [];
     if (deductions.length) {
       var dcard = el('div', 'card');
-      dcard.appendChild(el('div', 'card-title', '安全评分扣分明细'));
+      dcard.appendChild(cardHead('安全评分扣分明细', '每一分扣在哪都写清楚，不给你一个说不出理由的数字。'));
       var dl = el('dl', 'kv');
       deductions.forEach(function (item) {
         dl.appendChild(el('dt', '', item.label));
@@ -379,23 +429,21 @@
 
     // 告警统计 + 站点异常
     var grid2 = el('div', 'grid grid-2');
-    grid2.style.marginTop = '16px';
     var alertCard = el('div', 'card');
-    alertCard.appendChild(el('div', 'card-title', '今日告警'));
-    alertCard.appendChild(el('div', 'card-sub', '高危非零就要动手；注意是提醒；提示可以攒到白天看。'));
-    var row = el('div', 'filters');
-    row.appendChild(levelTag(3));
-    row.appendChild(el('span', 'mono', String(high)));
-    row.appendChild(levelTag(2));
-    row.appendChild(el('span', 'mono', String(notice)));
-    row.appendChild(levelTag(1));
-    row.appendChild(el('span', 'mono', String(counts.info || 0)));
+    alertCard.appendChild(cardHead('今日告警',
+      '高危非零就要动手；注意是提醒；提示可以攒到白天看。'));
+    var row = el('div', 'stat-group');
+    [[3, high], [2, notice], [1, counts.info || 0]].forEach(function (pair) {
+      var box = el('div', 'stat-item');
+      box.appendChild(el('span', 'stat-label', LEVEL_ICON[pair[0]] + ' ' + LEVEL_NAME[pair[0]]));
+      box.appendChild(el('span', 'stat-value', String(pair[1])));
+      row.appendChild(box);
+    });
     alertCard.appendChild(row);
     grid2.appendChild(alertCard);
 
     var siteCard = el('div', 'card');
-    siteCard.appendChild(el('div', 'card-title', '站点异常（今日）'));
-    siteCard.appendChild(el('div', 'card-sub',
+    siteCard.appendChild(cardHead('站点异常（今日）',
       (ov.site_anomalies && ov.site_anomalies.metric && ov.site_anomalies.metric.usage) || ''));
     var siteToday = (ov.site_anomalies && ov.site_anomalies.today) || [];
     if (!siteToday.length) {
@@ -425,9 +473,7 @@
     // 流量趋势
     var traffic = (ov.traffic && ov.traffic.value) || [];
     var tcard = el('div', 'card');
-    tcard.style.marginTop = '16px';
-    tcard.appendChild(el('div', 'card-title', '流量趋势（按小时）'));
-    tcard.appendChild(el('div', 'card-sub',
+    tcard.appendChild(cardHead('流量趋势（按小时）',
       (ov.traffic && ov.traffic.metric && ov.traffic.metric.usage) || ''));
     tcard.appendChild(renderTrafficChart(traffic));
     container.appendChild(tcard);
@@ -436,9 +482,8 @@
     var lan = (snapshot && snapshot.lan) || {};
     var devices = (lan.devices || []).slice(0, 12);
     var dcard2 = el('div', 'card');
-    dcard2.style.marginTop = '16px';
-    dcard2.appendChild(el('div', 'card-title', '在线设备'));
-    dcard2.appendChild(el('div', 'card-sub', '本轮 ARP 表中属于本网段且非广播地址的条目。'));
+    dcard2.appendChild(cardHead('在线设备',
+      '本轮 ARP 表中属于本网段且非广播地址的条目；✨ 标记来自 AI 推断，仅供参考。'));
     dcard2.appendChild(renderDeviceTable(devices, false));
     container.appendChild(dcard2);
 
@@ -446,14 +491,12 @@
       ((snapshot && snapshot.host && snapshot.host.findings) || []),
       ((snapshot && snapshot.site && snapshot.site.findings) || []));
     var acard = el('div', 'card');
-    acard.style.marginTop = '16px';
-    acard.appendChild(el('div', 'card-title', '本轮发现'));
-    if (!findings.length) {
-      acard.appendChild(el('div', 'card-sub', '本轮没有命中任何规则。'));
-    } else {
+    acard.appendChild(cardHead('本轮发现',
+      findings.length ? '规则命中与 AI 研判分开显示，AI 不参与判定。' : '本轮没有命中任何规则。'));
+    if (findings.length) {
       var tl = el('div', 'timeline');
       findings.slice(0, 12).forEach(function (f) {
-        var item = el('div', 'timeline-item');
+        var item = el('div', 'timeline-item level-' + (f.level || 1));
         item.appendChild(levelTag(f.level));
         var body = el('div', 'timeline-body');
         body.appendChild(el('div', 'timeline-title', f.title));
@@ -481,6 +524,27 @@
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
     svg.setAttribute('class', 'chart');
     svg.setAttribute('preserveAspectRatio', 'none');
+    var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    var grad = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
+    grad.setAttribute('id', 'ngBar');
+    grad.setAttribute('x1', '0'); grad.setAttribute('y1', '0');
+    grad.setAttribute('x2', '0'); grad.setAttribute('y2', '1');
+    [['0%', '#3DDC84'], ['100%', 'rgba(61,220,132,.32)']].forEach(function (stopDef) {
+      var stop = document.createElementNS('http://www.w3.org/2000/svg', 'stop');
+      stop.setAttribute('offset', stopDef[0]);
+      stop.setAttribute('stop-color', stopDef[1]);
+      grad.appendChild(stop);
+    });
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+    for (var g = 1; g <= 3; g++) {
+      var line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      var gy = height - pad - ((height - pad * 2) / 4) * g;
+      line.setAttribute('x1', pad); line.setAttribute('x2', width - pad);
+      line.setAttribute('y1', gy); line.setAttribute('y2', gy);
+      line.setAttribute('class', 'chart-grid');
+      svg.appendChild(line);
+    }
     rows.forEach(function (row, idx) {
       var h = Math.max(2, Math.round((row.bytes_total / max) * (height - pad * 2)));
       var x = pad + idx * ((width - pad * 2) / rows.length);
@@ -489,6 +553,7 @@
       rect.setAttribute('y', height - pad - h);
       rect.setAttribute('width', barW);
       rect.setAttribute('height', h);
+      rect.setAttribute('rx', '3');
       rect.setAttribute('class', 'chart-bar');
       var title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       title.textContent = row.hour + '：' + fmtBytes(row.bytes_total);
@@ -507,18 +572,40 @@
     return wrap;
   }
 
+  var AI_TYPE_ICON = {
+    '手机': '📱', '平板': '📲', '笔记本': '💻', '台式机': '🖥️',
+    '电视': '📺', '摄像头': '📷', '路由器': '📡', '打印机': '🖨️',
+    '智能音箱': '🔊', '游戏机': '🎮', '智能家居': '🏠',
+    '服务器/NAS': '🗄️', '其他设备': '📦'
+  };
+
+  function aiTypeCell(device) {
+    var box = el('div', 'ai-badge');
+    if (!device.ai_type) {
+      box.appendChild(el('span', 'tag', '— 待识别'));
+      return box;
+    }
+    var tag = el('span', 'tag tag-ai',
+      (AI_TYPE_ICON[device.ai_type] || '✨') + ' ' + device.ai_type);
+    tag.title = (device.ai_type_reason || 'AI 推断') +
+      '（置信度：' + (device.ai_type_confidence || '低') + '，仅供参考）';
+    box.appendChild(tag);
+    if (device.ai_type_reason) {
+      box.appendChild(el('span', 'why', device.ai_type_reason));
+    }
+    return box;
+  }
+
   function renderDeviceTable(devices, withActions) {
     if (!devices.length) {
-      var empty = el('div', 'empty');
-      empty.appendChild(el('div', 'empty-title', '还没有扫描到设备'));
-      empty.appendChild(el('div', 'empty-sub', '可能是刚启动，或者网段没推断出来。点右上角「刷新」立即扫描一轮。'));
-      return empty;
+      return emptyStateContent('还没有扫描到设备',
+        '可能是刚启动，或者网段没推断出来。点右上角「立即扫描」再试一轮。');
     }
     var wrap = el('div', 'table-wrap');
     var table = el('table');
     var thead = el('thead');
     var hr = el('tr');
-    ['设备', 'IP', 'MAC', '厂商', '首次出现', '最后出现', '状态'].forEach(function (h) {
+    ['设备', 'IP', 'MAC', '厂商', 'AI 类型', '最后出现', '状态'].forEach(function (h) {
       hr.appendChild(el('th', '', h));
     });
     if (withActions) { hr.appendChild(el('th', '', '操作')); }
@@ -527,46 +614,63 @@
     var tbody = el('tbody');
     devices.forEach(function (d) {
       var tr = el('tr');
+
       var nameTd = el('td');
       nameTd.setAttribute('data-label', '设备');
-      nameTd.textContent = d.alias || d.hostname || '（未命名）';
-      if (d.is_random) {
-        nameTd.appendChild(document.createTextNode(' '));
-        nameTd.appendChild(el('span', 'tag tag-warn', '随机 MAC'));
-      }
+      var nameBox = el('div', 'device-cell');
+      nameBox.appendChild(el('div', 'device-name', d.alias || d.hostname || '（未命名）'));
+      if (d.is_random) { nameBox.appendChild(el('span', 'tag tag-warn', '随机 MAC')); }
+      nameTd.appendChild(nameBox);
       tr.appendChild(nameTd);
+
       var ipTd = el('td', 'mono', d.ip || '-');
       ipTd.setAttribute('data-label', 'IP');
       tr.appendChild(ipTd);
+
       var macTd = el('td', 'mono', d.mac || '-');
       macTd.setAttribute('data-label', 'MAC');
+      macTd.title = d.mac || '';
       tr.appendChild(macTd);
-      var vTd = el('td', '', d.vendor || '未知厂商');
+
+      var vTd = el('td');
       vTd.setAttribute('data-label', '厂商');
+      var vendorText = el('span', 'ellipsis', d.vendor || '未知厂商');
+      vendorText.title = d.vendor || '';
+      vTd.appendChild(vendorText);
       tr.appendChild(vTd);
-      var fTd = el('td', 'mono', fmtTs(d.first_seen));
-      fTd.setAttribute('data-label', '首次出现');
-      tr.appendChild(fTd);
+
+      var aiTd = el('td');
+      aiTd.setAttribute('data-label', 'AI 类型');
+      aiTd.appendChild(aiTypeCell(d));
+      tr.appendChild(aiTd);
+
       var lTd = el('td', 'mono', fmtTs(d.last_seen));
       lTd.setAttribute('data-label', '最后出现');
       tr.appendChild(lTd);
+
       var sTd = el('td');
       sTd.setAttribute('data-label', '状态');
       sTd.appendChild(el('span', 'tag ' + (d.trusted ? 'tag-ok' : 'tag-danger'),
-        d.trusted ? '已信任' : '陌生'));
+        d.trusted ? '✓ 已信任' : '! 陌生'));
       tr.appendChild(sTd);
+
       if (withActions) {
         var aTd = el('td');
         aTd.setAttribute('data-label', '操作');
+        var actions = el('div', 'table-actions');
+        var aiBtn = el('button', 'btn btn-sm', d.ai_type ? '↻ 重新识别' : '✨ AI 识别');
+        aiBtn.onclick = function () { profileDevice(d); };
+        actions.appendChild(aiBtn);
         if (d.trusted) {
           var un = el('button', 'btn btn-sm', '取消信任');
           un.onclick = function () { untrustDevice(d); };
-          aTd.appendChild(un);
+          actions.appendChild(un);
         } else {
           var trust = el('button', 'btn btn-sm btn-primary', '信任');
           trust.onclick = function () { trustDevice(d); };
-          aTd.appendChild(trust);
+          actions.appendChild(trust);
         }
+        aTd.appendChild(actions);
         tr.appendChild(aTd);
       }
       tbody.appendChild(tr);
@@ -574,6 +678,30 @@
     table.appendChild(tbody);
     wrap.appendChild(table);
     return wrap;
+  }
+
+  function emptyStateContent(title, sub) {
+    var box = el('div', 'empty');
+    box.appendChild(el('div', 'empty-icon', '🗂️'));
+    box.appendChild(el('div', 'empty-title', title));
+    box.appendChild(el('div', 'empty-sub', sub));
+    return box;
+  }
+
+  function profileDevice(device) {
+    var name = device.alias || device.hostname || device.ip;
+    confirmDialog('AI 识别设备类型',
+      '根据厂商、MAC 特征和主机名线索推断「' + name + '」的设备类型。\n' +
+      '结果只是参考，不会改变信任状态或告警判定。',
+      null, function () {
+        api('/api/devices/profile', { method: 'POST', body: { mac: device.mac } })
+          .then(function () {
+            loadPage('devices', true);
+          })
+          .catch(function (err) {
+            alert('识别失败：' + err.message + '\n' + (err.hint || ''));
+          });
+      });
   }
 
   // ---------------------------------------------------------------- 设备
@@ -604,11 +732,14 @@
 
   function renderDevices(container, data) {
     container.innerHTML = '';
+    var devices = data.devices || [];
+    var aiCount = devices.filter(function (d) { return !!d.ai_type; }).length;
+    var headAction = el('span', 'ai-note', '✨ AI 已识别 ' + aiCount + ' / ' + devices.length + ' 台');
     var card = el('div', 'card');
-    card.appendChild(el('div', 'card-title', '设备清单'));
-    card.appendChild(el('div', 'card-sub',
-      '「陌生」表示 MAC 不在白名单里。信任后可以起别名；随机 MAC 通常是手机隐私功能。'));
-    card.appendChild(renderDeviceTable(data.devices || [], true));
+    card.appendChild(cardHead('设备清单',
+      '「陌生」表示 MAC 不在白名单里。✨ 设备类型是 AI 参考信息，不会改变信任状态或告警判定。',
+      headAction));
+    card.appendChild(renderDeviceTable(devices, true));
     container.appendChild(card);
   }
 
@@ -646,11 +777,11 @@
 
     var timeline = el('div', 'timeline');
     alerts.forEach(function (a) {
-      var item = el('div', 'timeline-item');
+      var item = el('div', 'timeline-item level-' + (a.level || 1));
       item.appendChild(levelTag(a.level));
       var body = el('div', 'timeline-body');
-      var titleRow = el('div', 'timeline-title');
-      titleRow.textContent = a.title;
+      var titleRow = el('div', 'timeline-title-row');
+      titleRow.appendChild(el('span', 'timeline-title', a.title));
       if (a.count > 1) {
         titleRow.appendChild(document.createTextNode(' '));
         titleRow.appendChild(el('span', 'tag', '累计 ' + a.count + ' 次'));
@@ -661,14 +792,14 @@
       if (a.detail) { body.appendChild(el('div', 'detail-pre', a.detail)); }
 
       // 来源标注（FR-34）：规则判定与 AI 研判分开
-      body.appendChild(el('div', 'tag', '规则判定：' + a.rule_id));
+      body.appendChild(el('div', 'tag tag-ai', '✓ 规则判定 · ' + a.rule_id));
       if (a.ai) {
-        var aiBox = el('div', 'detail-pre');
-        aiBox.appendChild(el('div', '', 'AI 研判（仅供参考，不作为判据）'));
+        var aiBox = el('div', 'detail-pre ai-box');
+        aiBox.appendChild(el('div', 'ai-box-title', '✨ AI 研判 · 仅供参考，不作为判据'));
         if (a.ai.risk) { aiBox.appendChild(el('div', '', '风险定级：' + a.ai.risk)); }
         if (a.ai.cause) { aiBox.appendChild(el('div', '', '可能原因：' + a.ai.cause)); }
         if (a.ai.actions && a.ai.actions.length) {
-          aiBox.appendChild(el('div', '', '处置建议：'));
+          aiBox.appendChild(el('div', 'ai-box-sub', '处置建议：'));
           a.ai.actions.forEach(function (s, i) {
             aiBox.appendChild(el('div', '', (i + 1) + '. ' + s));
           });
@@ -676,8 +807,7 @@
         body.appendChild(aiBox);
       }
 
-      var actions = el('div', 'filters');
-      actions.style.marginTop = '8px';
+      var actions = el('div', 'table-actions');
       if (a.status !== 'false_positive') {
         var fp = el('button', 'btn btn-sm', '标为误报');
         fp.onclick = function () { markFalsePositive(a); };
@@ -811,7 +941,8 @@
       return;
     }
     var card = el('div', 'card');
-    card.appendChild(el('div', 'card-title', '日报存档（保留 180 天）'));
+    card.appendChild(cardHead('日报存档（保留 180 天）',
+      '每天 07:30 自动生成，也可以到设置页手动生成一份。'));
     var wrap = el('div', 'table-wrap');
     var table = el('table');
     var thead = el('thead');
@@ -861,8 +992,8 @@
     container.appendChild(back);
 
     var card = el('div', 'card');
-    card.style.marginTop = '16px';
-    card.appendChild(el('div', 'card-title', 'NetGuard 日报 ' + payload.day));
+    card.appendChild(cardHead('NetGuard 日报 · ' + payload.day,
+      '数据范围：' + ((data.range || []).join(' 至 ') || '—')));
     var kv = el('dl', 'kv');
     [['数据范围', (data.range || []).join(' 至 ')],
      ['在线设备峰值', data.peak_online + ' 台'],
@@ -923,8 +1054,8 @@
   function renderWhitelist(container, data) {
     container.innerHTML = '';
     var card = el('div', 'card');
-    card.appendChild(el('div', 'card-title', '白名单设备'));
-    card.appendChild(el('div', 'card-sub', '白名单里的设备不会触发陌生设备告警。'));
+    card.appendChild(cardHead('白名单设备',
+      '白名单里的设备不会触发陌生设备告警。'));
     var list = data.whitelist || [];
     if (!list.length) {
       card.appendChild(el('div', 'empty-sub', '白名单还是空的。到设备页点「信任」把自家设备加进来。'));
@@ -954,9 +1085,8 @@
     container.appendChild(card);
 
     var scard = el('div', 'card');
-    scard.style.marginTop = '16px';
-    scard.appendChild(el('div', 'card-title', '误报抑制规则'));
-    scard.appendChild(el('div', 'card-sub', '标为误报后，同类问题不再重复告警。'));
+    scard.appendChild(cardHead('误报抑制规则',
+      '标为误报后，同类问题不再重复告警。'));
     var sup = data.suppressions || [];
     if (!sup.length) {
       scard.appendChild(el('div', 'empty-sub', '还没有误报标记。'));
@@ -1044,8 +1174,12 @@
       var node = inputs[key];
       if (!node) { return; }
       var raw = node.value;
-      if (key === 'dingtalk.enabled' || key === 'ai.enabled' || key === 'ai.desensitize') {
+      if (key === 'dingtalk.enabled' || key === 'ai.enabled' ||
+          key === 'ai.desensitize' || key === 'ai.device_profile_enabled') {
         body[key] = raw === 'true';
+      } else if (key === 'ai.device_profile_per_round') {
+        var limit = parseInt(raw, 10);
+        body[key] = isNaN(limit) ? 4 : Math.max(1, Math.min(20, limit));
       } else if (node.type === 'password') {
         // 留空表示不改，避免把已配置的密钥冲掉
         if (raw.trim()) { body[key] = raw.trim(); }
@@ -1060,20 +1194,17 @@
 
   function renderSettings(container, data) {
     container.innerHTML = '';
-
-    // ---- 推送与 AI 通道（可在线配置） ----
-    var chan = el('div', 'card');
-    chan.appendChild(el('div', 'card-title', '推送与 AI 通道'));
-    chan.appendChild(el('div', 'card-sub',
-      '钉钉和 DeepSeek 都在这里填，填完点保存立即生效，不用改配置文件。' +
-      '密钥只写进本机 config/config.json，看板不会回显明文。'));
-
     var cin = {};
     var dt = data.dingtalk;
     var ai = data.ai || {};
 
-    chan.appendChild(el('div', 'card-title', '钉钉机器人'));
-    var dtGrid = el('div', 'grid grid-2');
+    var chan = el('div', 'card');
+    chan.appendChild(cardHead('推送与 AI 通道',
+      '钉钉和 DeepSeek 在这里填，保存后立即生效。密钥只写进本机 config/config.json，看板不会回显明文。'));
+
+    // ---- 钉钉 ----
+    chan.appendChild(sectionHead('🔔 钉钉机器人'));
+    var dtGrid = el('div', 'form-grid');
     dtGrid.appendChild(toggleField('启用钉钉推送', 'dingtalk.enabled', dt.enabled, cin));
     dtGrid.appendChild(textField('自定义关键词（不用加签就填这个）', 'dingtalk.keyword',
       dt.keyword, '例如 NetGuard', cin));
@@ -1085,14 +1216,12 @@
       '主通道失败时自动改走这里', dt.has_backup, cin));
     chan.appendChild(dtGrid);
 
-    var dtBtnRow = el('div');
-    dtBtnRow.style.marginTop = '16px';
-    var dtSave = el('button', 'btn btn-primary', '保存钉钉设置');
+    var dtBtnRow = el('div', 'action-row');
+    var dtSave = el('button', 'btn btn-primary', '💾 保存钉钉设置');
     dtSave.onclick = function () { saveChannel(cin, ['dingtalk.enabled', 'dingtalk.keyword',
       'dingtalk.webhook', 'dingtalk.secret', 'dingtalk.backup_webhook']); };
     dtBtnRow.appendChild(dtSave);
-    var dtTest = el('button', 'btn', '发一条测试消息');
-    dtTest.style.marginLeft = '8px';
+    var dtTest = el('button', 'btn', '📤 发一条测试消息');
     dtTest.onclick = function () {
       dtTest.disabled = true;
       dtTest.textContent = '发送中…';
@@ -1103,32 +1232,39 @@
         .catch(function (err) {
           alert('测试失败：' + err.message + '\n' + (err.hint || ''));
         })
-        .then(function () { dtTest.disabled = false; dtTest.textContent = '发一条测试消息'; });
+        .then(function () { dtTest.disabled = false; dtTest.textContent = '📤 发一条测试消息'; });
     };
     dtBtnRow.appendChild(dtTest);
     chan.appendChild(dtBtnRow);
 
-    chan.appendChild(el('div', 'card-title', 'DeepSeek 研判'));
-    chan.lastChild.style.marginTop = '24px';
-    var aiGrid = el('div', 'grid grid-2');
+    // ---- DeepSeek ----
+    chan.appendChild(sectionHead('🤖 DeepSeek 研判'));
+    var aiGrid = el('div', 'form-grid');
     aiGrid.appendChild(toggleField('启用 AI 研判', 'ai.enabled', ai.enabled, cin));
     aiGrid.appendChild(textField('模型', 'ai.model', ai.model, 'deepseek-chat', cin));
-    aiGrid.appendChild(secretField('API Key', 'ai.api_key',
-      'sk- 开头的密钥', ai.has_key, cin));
+    aiGrid.appendChild(secretField('API Key', 'ai.api_key', 'sk- 开头的密钥', ai.has_key, cin));
     aiGrid.appendChild(textField('接口地址', 'ai.base_url', ai.base_url,
       'https://api.deepseek.com', cin));
     aiGrid.appendChild(toggleField('发往 AI 前脱敏', 'ai.desensitize',
       ai.desensitize !== false, cin));
+    aiGrid.appendChild(toggleField('自动识别新设备类型', 'ai.device_profile_enabled',
+      ai.device_profile_enabled !== false, cin));
+    aiGrid.appendChild(textField('每轮最多识别台数', 'ai.device_profile_per_round',
+      ai.device_profile_per_round === undefined ? 4 : ai.device_profile_per_round, '4', cin));
     chan.appendChild(aiGrid);
 
-    var aiBtnRow = el('div');
-    aiBtnRow.style.marginTop = '16px';
-    var aiSave = el('button', 'btn btn-primary', '保存 AI 设置');
+    var aiHint = el('div', 'field-hint',
+      '✨ AI 已识别 ' + (ai.device_profile_count || 0) + ' / ' + (ai.device_count || 0) +
+      ' 台设备。设备类型仅供参考，不参与告警判定；识别失败会自动降级。');
+    chan.appendChild(aiHint);
+
+    var aiBtnRow = el('div', 'action-row');
+    var aiSave = el('button', 'btn btn-primary', '💾 保存 AI 设置');
     aiSave.onclick = function () { saveChannel(cin, ['ai.enabled', 'ai.model',
-      'ai.api_key', 'ai.base_url', 'ai.desensitize']); };
+      'ai.api_key', 'ai.base_url', 'ai.desensitize',
+      'ai.device_profile_enabled', 'ai.device_profile_per_round']); };
     aiBtnRow.appendChild(aiSave);
-    var aiTest = el('button', 'btn', '测试连通');
-    aiTest.style.marginLeft = '8px';
+    var aiTest = el('button', 'btn', '🔌 测试连通');
     aiTest.onclick = function () {
       aiTest.disabled = true;
       aiTest.textContent = '测试中…';
@@ -1140,17 +1276,15 @@
         .catch(function (err) {
           alert('测试失败：' + err.message + '\n' + (err.hint || ''));
         })
-        .then(function () { aiTest.disabled = false; aiTest.textContent = '测试连通'; });
+        .then(function () { aiTest.disabled = false; aiTest.textContent = '🔌 测试连通'; });
     };
     aiBtnRow.appendChild(aiTest);
     chan.appendChild(aiBtnRow);
     container.appendChild(chan);
 
+    // ---- 阈值 ----
     var card = el('div', 'card');
-    card.style.marginTop = '16px';
-    card.appendChild(el('div', 'card-title', '阈值与节奏'));
-    card.appendChild(el('div', 'card-sub', '改完点保存立即生效，下一轮扫描就用新值。'));
-
+    card.appendChild(cardHead('阈值与节奏', '改完点保存立即生效，下一轮扫描就用新值。'));
     var fields = [
       ['thresholds.traffic_surge_bytes', '流量突增阈值（字节）', data.thresholds.traffic_surge_bytes],
       ['thresholds.ssh_fail_count', 'SSH 失败次数阈值', data.thresholds.ssh_fail_count],
@@ -1165,7 +1299,7 @@
       ['report.time', '日报时间（HH:MM）', data.report.time]
     ];
     var inputs = {};
-    var grid = el('div', 'grid grid-2');
+    var grid = el('div', 'form-grid');
     fields.forEach(function (f) {
       var box = el('div');
       box.appendChild(el('label', 'field-label', f[1]));
@@ -1176,8 +1310,7 @@
       grid.appendChild(box);
     });
     card.appendChild(grid);
-    var save = el('button', 'btn btn-primary', '保存');
-    save.style.marginTop = '16px';
+    var save = el('button', 'btn btn-primary', '💾 保存阈值');
     save.onclick = function () {
       var body = {};
       Object.keys(inputs).forEach(function (key) {
@@ -1190,19 +1323,23 @@
         .then(function () { loadPage('settings', true); alert('已保存，下一轮扫描生效。'); })
         .catch(function (err) { alert('保存失败：' + err.message + ' ' + (err.hint || '')); });
     };
-    card.appendChild(save);
+    var saveRow = el('div', 'action-row');
+    saveRow.appendChild(save);
+    card.appendChild(saveRow);
     container.appendChild(card);
 
+    // ---- 状态 ----
     var statusCard = el('div', 'card');
-    statusCard.style.marginTop = '16px';
-    statusCard.appendChild(el('div', 'card-title', '通道状态'));
-    var kv = el('dl', 'kv');
+    statusCard.appendChild(cardHead('通道状态', '这里只显示是否已配置，不会显示密钥明文。'));
+    var kv = el('dl', 'status-grid');
     [['钉钉推送', data.dingtalk.enabled
         ? (data.dingtalk.configured ? '已启用' : '已启用但没填 webhook')
         : '未启用'],
      ['钉钉安全设置', data.dingtalk.has_secret ? '加签' : (data.dingtalk.keyword ? '自定义关键词' : '未配置')],
      ['备用通道', data.dingtalk.has_backup ? '已配置' : '未配置'],
      ['AI 研判', (data.ai.state || '') + (data.ai.last_error ? '（最近错误：' + data.ai.last_error + '）' : '')],
+     ['设备类型识别', (data.ai.device_profile_enabled ? '自动' : '仅手动') +
+        ' · 已识别 ' + (data.ai.device_profile_count || 0) + ' 台'],
      ['看板端口', data.web.port],
      ['登录保持', data.web.session_days + ' 天'],
      ['自动刷新', data.web.refresh_seconds + ' 秒'],
@@ -1210,19 +1347,19 @@
      ['主机域', data.host.enabled ? '已启用' : '已关闭'],
      ['站点域', data.site.enabled ? '已启用' : '已关闭']
     ].forEach(function (pair) {
-      kv.appendChild(el('dt', '', pair[0]));
-      kv.appendChild(el('dd', '', pair[1]));
+      var row = el('div');
+      row.appendChild(el('dt', '', pair[0]));
+      row.appendChild(el('dd', '', pair[1]));
+      kv.appendChild(row);
     });
     statusCard.appendChild(kv);
-    statusCard.appendChild(el('div', 'card-sub',
-      '密钥类配置（webhook、secret、api_key）现在可以在上面的表单里直接填写和修改。'));
     container.appendChild(statusCard);
 
+    // ---- 日报 ----
     var reportCard = el('div', 'card');
-    reportCard.style.marginTop = '16px';
-    reportCard.appendChild(el('div', 'card-title', '手动生成日报'));
-    reportCard.appendChild(el('div', 'card-sub', '用于验证日报格式与推送链路，会立即推送到钉钉。'));
-    var btn = el('button', 'btn', '生成昨天的日报');
+    reportCard.appendChild(cardHead('手动生成日报',
+      '用于验证日报格式与推送链路，会立即推送到钉钉。'));
+    var btn = el('button', 'btn', '📄 生成昨天的日报');
     btn.onclick = function () {
       confirmDialog('生成日报', '会立即生成并推送昨天 00:00–24:00 的日报。', null, function () {
         api('/api/report/generate', { method: 'POST', body: {} })
@@ -1233,7 +1370,9 @@
           .catch(function (err) { alert('生成失败：' + err.message); });
       });
     };
-    reportCard.appendChild(btn);
+    var reportRow = el('div', 'action-row');
+    reportRow.appendChild(btn);
+    reportCard.appendChild(reportRow);
     container.appendChild(reportCard);
   }
 
@@ -1281,6 +1420,7 @@
   };
 
   // ---------------------------------------------------------------- 启动
+  installIcons();
   api('/api/health').then(function (res) {
     if (res && res.version) { $('ver').textContent = 'v' + res.version; }
   }).catch(function () {});

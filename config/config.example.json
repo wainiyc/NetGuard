@@ -144,7 +144,10 @@
     "model": "deepseek-chat",
     "timeout_seconds": 20,
     "max_tokens": 700,
-    "desensitize": true
+    "desensitize": true,
+    "device_profile_enabled": true,
+    "device_profile_per_round": 4,
+    "device_profile_timeout_seconds": 10
   },
   "web": {
     "host": "0.0.0.0",

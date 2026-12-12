@@ -141,7 +141,24 @@ class WebContext(object):
 
     # -- 数据 -------------------------------------------------------------
     def snapshot(self):
-        return self.engine.read_snapshot()
+        """快照里的设备补上 AI 类型字段，供总览的设备表标注。"""
+        raw = self.engine.read_snapshot() or {}
+        snap = dict(raw)
+        lan = dict(raw.get("lan") or {})
+        devices = [dict(d) for d in (lan.get("devices") or [])]
+        if devices:
+            profiles = {}
+            for row in self.store.query(
+                    "SELECT mac, ai_type, ai_type_reason, ai_type_confidence "
+                    "FROM devices WHERE ai_type<>''"):
+                profiles[row["mac"]] = row
+            for device in devices:
+                profile = profiles.get(device.get("mac"))
+                if profile:
+                    device.update(profile)
+        lan["devices"] = devices
+        snap["lan"] = lan
+        return snap
 
     def overview(self):
         snap = self.snapshot()
@@ -335,6 +352,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/devices/untrust":
                 self._handle_untrust(body)
                 return
+            if path == "/api/devices/profile":
+                self._handle_device_profile(body)
+                return
             if path == "/api/alerts/false-positive":
                 self._handle_false_positive(body)
                 return
@@ -413,6 +433,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json({"ok": True, "data": result, "undo_seconds": 10})
 
+    def _handle_device_profile(self, body):
+        """手动触发一台设备的 AI 类型识别；失败给明确原因。"""
+        mac = util.normalize_mac(body.get("mac", ""))
+        if not mac:
+            self._send_error_json("MAC 不合法", 400, "请从设备清单里点「AI 识别」。")
+            return
+        if not self.ctx.engine.ai.enabled:
+            self._send_error_json("AI 研判没有启用", 400,
+                                  "先到设置页填好 DeepSeek API Key 并打开开关。")
+            return
+        result = self.ctx.engine.profile_device_now(mac)
+        if not result.get("ok"):
+            self._send_error_json(result.get("error", "识别失败"), 502,
+                                  "AI 接口超时或返回异常时不影响监测；稍后再试。")
+            return
+        self._send_json({"ok": True, "data": result["data"]})
+
     def _handle_untrust(self, body):
         mac = util.normalize_mac(body.get("mac", ""))
         if not mac:
@@ -475,6 +512,8 @@ class Handler(BaseHTTPRequestHandler):
             "ai.base_url": str,
             "ai.model": str,
             "ai.desensitize": bool,
+            "ai.device_profile_enabled": bool,
+            "ai.device_profile_per_round": int,
         }
         changed = []
         for key, caster in allowed.items():
@@ -550,10 +589,8 @@ class Handler(BaseHTTPRequestHandler):
                 "钉钉推送没启用或没填 webhook", 400,
                 "先在上面的表单里填好机器人 Webhook 并打开启用开关，保存后再测试。")
             return
-        title = "NetGuard 连通性测试"
-        text = ("### NetGuard 连通性测试\n\n"
-                "如果你在钉钉群里看到这条消息，说明推送通道已经配好。\n\n"
-                "时间：%s" % util.fmt_ts(util.now_ts()))
+        title = "✅ NetGuard 推送连通测试"
+        text = sender.build_test_text()
         ok, channel, err = sender.send(title, text)
         if ok:
             self._send_json({"ok": True, "data": {
@@ -661,7 +698,16 @@ class Handler(BaseHTTPRequestHandler):
                 "keyword": cfg.get("dingtalk.keyword", ""),
                 "has_secret": bool(cfg.get("dingtalk.secret", "")),
                 "has_backup": bool(cfg.get("dingtalk.backup_webhook", "")),
-            },            "ai": self.ctx.engine.ai.status(),
+            },
+            "ai": dict(self.ctx.engine.ai.status(), **{
+                "device_profile_enabled": bool(cfg.get("ai.device_profile_enabled", True)),
+                "device_profile_per_round": util.safe_int(
+                    cfg.get("ai.device_profile_per_round", 4), 4),
+                "device_profile_count": util.safe_int(self.ctx.store.query_one(
+                    "SELECT COUNT(*) AS n FROM devices WHERE ai_type<>''")["n"], 0),
+                "device_count": util.safe_int(self.ctx.store.query_one(
+                    "SELECT COUNT(*) AS n FROM devices")["n"], 0),
+            }),
             "web": {
                 "port": cfg.get("web.port", 8765),
                 "refresh_seconds": cfg.get("web.refresh_seconds", 30),

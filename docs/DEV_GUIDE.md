@@ -116,7 +116,7 @@ Finding(rule_id, category, level, title, detail="",
 
 | 表 | 主键 | 说明 |
 |---|---|---|
-| `devices` | `mac` | IP、主机名、厂商、随机 MAC、首次/最后出现、trusted、alias、note |
+| `devices` | `mac` | IP、主机名、厂商、随机 MAC、首次/最后出现、trusted、alias、note；AI 类型字段：`ai_type`、`ai_type_reason`、`ai_type_confidence`、`ai_fingerprint`、`ai_profiled_ts`（老库启动时自动补列） |
 | `gateway_state` | `id=1` | 网关 IP、当前 MAC、基线 MAC、可达性、变化时间 |
 | `alerts` | `id` | 级别、规则、类别、标题、明细、去重键、设备、来源 IP、累计次数、处置状态、通知状态、AI 结果 |
 | `site_hits` | `id` | 时间、来源 IP、方法、路径（已去查询参数）、状态码、字节、命中规则、站点、UA |
@@ -197,8 +197,19 @@ Engine.run_once()
 `GET /api/settings` **只回传 `configured` / `has_secret` / `has_key` 这类布尔位**，
 永远不回传明文。
 
-「启用但没配密钥」不会报错拒绝，而是**自动把 `enabled` 关掉**——
-用户想清空密钥时不会卡在死胡同里。
+「启用但没配密钥」会返回 400 并说明原因；**清除主密钥时**会自动把对应通道的
+`enabled` 关掉，用户想清空密钥时不会卡在死胡同里。
+
+### 5.6 AI 设备类型识别
+- 触发：`Engine.run_once()` 末尾后台线程补识别；每轮最多
+  `ai.device_profile_per_round`（默认 4）台，只处理没有 `ai_profiled_ts` 或指纹变化的设备。
+  设置页可关 `ai.device_profile_enabled`，也可对单台点「AI 识别」强制重算。
+- 隐私：主机名只发本地提取的类别线索（如「电视」「服务器/NAS」），不发原始主机名；
+  公网 IP 沿用脱敏层打码。
+- 约束：类型必须在 `DEVICE_TYPES` 白名单内，置信度只取高/中/低，理由截断 60 字；
+  超时（默认 10 秒）、欠费、非法 JSON 一律降级，不影响主流程。
+- 存储：`devices.ai_type / ai_type_reason / ai_type_confidence / ai_fingerprint / ai_profiled_ts`；
+  老库启动时 `Store._migrate()` 自动补列。
 
 ---
 
@@ -214,6 +225,7 @@ Engine.run_once()
 | GET | `/api/devices` | 设备清单 |
 | POST | `/api/devices/trust` | 信任设备（返回 `audit_id`，10 秒可撤销） |
 | POST | `/api/devices/untrust` | 取消信任 |
+| POST | `/api/devices/profile` | 单台 AI 设备类型识别（写库，需启用 AI） |
 | GET | `/api/alerts` | 告警列表（level / category / status / limit / offset） |
 | POST | `/api/alerts/false-positive` | 标为误报 |
 | POST | `/api/undo` | 10 秒内撤销写操作 |
@@ -237,7 +249,7 @@ Engine.run_once()
 ## 7. 测试方式
 
 ```bash
-python3 netguard.py selftest      # 39 项，全部用标准库，不依赖 pytest
+python3 netguard.py selftest      # 工作区 42 项，全部用标准库，不依赖 pytest
 ```
 
 覆盖范围：工具函数、配置与脱敏、存储 CRUD 与聚合、站点日志解析与规则命中、

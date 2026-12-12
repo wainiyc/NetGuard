@@ -7,6 +7,7 @@
 降级铁律：接口超时、欠费、返回不合法时，一律退回纯规则结论，
 绝不能因为接口失败而停止告警。
 """
+import hashlib
 import json
 import re
 import urllib.error
@@ -51,6 +52,44 @@ PROFILE_PROMPT = (
     "统计：\n%s"
 )
 
+# 设备类型识别（用户可见的参考信息，不作为告警判据）
+DEVICE_TYPES = (
+    "手机", "平板", "笔记本", "台式机", "电视", "摄像头", "路由器",
+    "打印机", "智能音箱", "游戏机", "智能家居", "服务器/NAS", "其他设备",
+)
+DEVICE_TYPE_EMOJI = {
+    "手机": "📱", "平板": "📲", "笔记本": "💻", "台式机": "🖥️",
+    "电视": "📺", "摄像头": "📷", "路由器": "📡", "打印机": "🖨️",
+    "智能音箱": "🔊", "游戏机": "🎮", "智能家居": "🏠",
+    "服务器/NAS": "🗄️", "其他设备": "📦",
+}
+
+DEVICE_PROMPT = (
+    "下面是一台家庭局域网设备的客观特征。请推断它的设备类型，供用户参考。\n"
+    "只允许从这些类型里选一个：%s。\n"
+    "请输出 JSON，字段固定为：\n"
+    "{\"type\": \"类型\", \"confidence\": \"高|中|低\", \"reason\": \"一句话依据，30字以内\"}\n"
+    "要求：只依据给出的特征，不要编造型号；依据不足时选「其他设备」并把置信度写「低」；"
+    "不要输出 CVE 编号或任何攻击手法。\n\n"
+    "设备特征：\n%s"
+)
+
+# 主机名里能在本地提取的线索，避免把原始主机名发给模型
+_HOSTNAME_HINTS = (
+    ("手机", ("phone", "iphone", "android", "mobile")),
+    ("平板", ("ipad", "tablet", "pad")),
+    ("笔记本", ("laptop", "notebook", "macbook", "book")),
+    ("台式机", ("desktop", "pc-", "workstation")),
+    ("电视", ("tv", "television", "电视")),
+    ("摄像头", ("camera", "cam-", "ipc", "监控")),
+    ("路由器", ("router", "gateway", "openwrt")),
+    ("打印机", ("printer", "print", "hp-", "epson")),
+    ("智能音箱", ("speaker", "alexa", "echo", "homepod")),
+    ("游戏机", ("ps4", "ps5", "switch", "xbox", "steamdeck")),
+    ("智能家居", ("sensor", "plug", "light", "hub", "thermostat")),
+    ("服务器/NAS", ("nas", "server", "synology", "qnap", "raspberrypi", "docker")),
+)
+
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
 
 
@@ -91,7 +130,7 @@ class DeepSeekAnalyzer(object):
         return base + "/v1/chat/completions"
 
     # -- 调用 -------------------------------------------------------------
-    def _call(self, prompt, max_tokens=None):
+    def _call(self, prompt, max_tokens=None, timeout=None):
         """调用接口，返回解析后的 dict；失败返回 None。"""
         if not self.enabled:
             self.last_error = "AI 未启用或未配置 api_key"
@@ -115,7 +154,7 @@ class DeepSeekAnalyzer(object):
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             self.last_error = "HTTP %s（可能是欠费或密钥错误）" % exc.code
@@ -209,6 +248,66 @@ class DeepSeekAnalyzer(object):
             return None
         result["source"] = "ai"
         return result
+
+    # -- 设备类型识别 -----------------------------------------------------
+    @staticmethod
+    def _fingerprint(device):
+        """设备特征变了才需要重新识别，避免每轮都花钱调用。"""
+        raw = "|".join([
+            str(device.get("hostname") or ""),
+            str(device.get("vendor") or ""),
+            str(bool(device.get("is_random"))),
+        ])
+        return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _hostname_hints(hostname):
+        text = str(hostname or "").lower()
+        hints = []
+        for label, needles in _HOSTNAME_HINTS:
+            if any(word in text for word in needles):
+                hints.append(label)
+        return hints
+
+    def profile_device(self, device):
+        """FR 扩展：推断设备类型。失败返回 None，绝不阻塞采集与告警。"""
+        if not self.enabled:
+            self.last_error = "AI 未启用或未配置 api_key"
+            return None
+        if not device or not device.get("mac"):
+            return None
+        # 主机名只发本地提取的类别线索，不把原始主机名发出去
+        hints = self._hostname_hints(device.get("hostname"))
+        features = {
+            "厂商": device.get("vendor") or "未知",
+            "是否随机MAC": bool(device.get("is_random")),
+            "主机名线索": hints,
+            "网段类型": "家庭内网",
+        }
+        self._sync_desensitizer()
+        prompt = DEVICE_PROMPT % ("/".join(DEVICE_TYPES),
+                                  json.dumps(features, ensure_ascii=False))
+        timeout = util.safe_int(
+            self.cfg.get("ai.device_profile_timeout_seconds", 10), 10)
+        result = self._call(prompt, max_tokens=160, timeout=timeout)
+        if not result:
+            return None
+        type_name = str(result.get("type") or "").strip()
+        if type_name not in DEVICE_TYPES:
+            type_name = "其他设备"
+        confidence = str(result.get("confidence") or "低").strip()
+        if confidence not in ("高", "中", "低"):
+            confidence = "低"
+        return {
+            "type": type_name,
+            "icon": DEVICE_TYPE_EMOJI.get(type_name, "📦"),
+            "confidence": confidence,
+            "reason": util.truncate(str(result.get("reason") or ""), 60),
+            "fingerprint": self._fingerprint(device),
+            "source": "ai",
+            "model": self.cfg.get("ai.model", "deepseek-chat"),
+            "profiled_ts": util.now_ts(),
+        }
 
     def status(self):
         """给看板与自检用的状态描述。不回传任何密钥明文。"""

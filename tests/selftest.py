@@ -555,6 +555,99 @@ def _():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("设备库：AI 类型字段迁移、保存与清除")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        store = Store(cfg.db_path)
+        cols = [row["name"] for row in store.query("PRAGMA table_info(devices)")]
+        for key in ("ai_type", "ai_type_reason", "ai_type_confidence",
+                    "ai_fingerprint", "ai_profiled_ts"):
+            assert key in cols, "老库缺少字段 %s" % key
+        mac = "aa:bb:cc:dd:ee:ff"
+        store.upsert_device(mac, "192.168.1.30", "tv", "Vendor", False, util.now_ts())
+        assert len(store.list_devices_for_profiling(10)) == 1
+        store.set_device_ai_profile(mac, "电视", "主机名像电视", "高", "fp1")
+        device = store.get_device(mac)
+        assert device["ai_type"] == "电视"
+        assert device["ai_type_confidence"] == "高"
+        assert device["ai_fingerprint"] == "fp1"
+        assert store.list_devices_for_profiling(10) == []
+        store.clear_device_ai_profile(mac)
+        assert store.get_device(mac)["ai_type"] == ""
+        assert len(store.list_devices_for_profiling(10)) == 1
+        store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@check("AI：设备类型识别解析、类型白名单与主机名线索")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        from netguard.ai.deepseek import DeepSeekAnalyzer, DEVICE_TYPES
+        cfg.set("ai.enabled", True)
+        cfg.set("ai.api_key", "sk-test")
+        ai = DeepSeekAnalyzer(cfg)
+        assert "电视" in ai._hostname_hints("living-room-tv")
+        assert "服务器/NAS" in ai._hostname_hints("raspberrypi")
+        ai._call = lambda prompt, max_tokens=None, timeout=None: {
+            "type": "路由器", "confidence": "高", "reason": "厂商是路由器厂商"}
+        result = ai.profile_device({
+            "mac": "aa:bb:cc:dd:ee:ff", "hostname": "router",
+            "vendor": "TP-Link", "is_random": False})
+        assert result["type"] == "路由器" and result["icon"] == "📡"
+        assert result["fingerprint"]
+        ai._call = lambda prompt, max_tokens=None, timeout=None: {
+            "type": "外星设备", "confidence": "高", "reason": "x"}
+        result = ai.profile_device({
+            "mac": "11:22:33:44:55:66", "hostname": "", "vendor": "", "is_random": True})
+        assert result["type"] == "其他设备" and "其他设备" in DEVICE_TYPES
+        # 主机名不能以原文发给模型
+        seen = {}
+
+        def fake(prompt, max_tokens=None, timeout=None):
+            seen["prompt"] = prompt
+            return {"type": "手机", "confidence": "中", "reason": "x"}
+        ai._call = fake
+        ai.profile_device({"mac": "aa:bb:cc:dd:ee:ff", "hostname": "secret-home-pc",
+                           "vendor": "Apple", "is_random": True})
+        assert "secret-home-pc" not in seen["prompt"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@check("消息模板：告警/日报有层次、有表情、关键词兜底")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        sender = DingTalkSender(cfg)
+        cfg.set("dingtalk.keyword", "HomeGuard")
+        alerts = [{"level": 3, "title": "陌生设备", "count": 3,
+                   "ai": json.dumps({"cause": "可能是新设备"}, ensure_ascii=False)}]
+        text = sender.build_alert_text(alerts, keyword="HomeGuard")
+        assert "## 🛡️" in text and "🚨" in text
+        assert "累计 3 次" in text and "🤖 AI 研判" in text
+        assert "HomeGuard" in text
+        assert "🎉" in sender.build_test_text()
+        report = DailyReport(cfg, Store(cfg.db_path), ai=None, sender=None)
+        payload = {"day": "2026-12-11", "data": {
+            "peak_online": 3, "new_device_count": 0, "offline_count": 1,
+            "alerts": {"high": 0, "notice": 0, "info": 0, "total": 0},
+            "traffic_peak": {"hour": "", "bytes": 0},
+            "site_top3": [], "night_deferred": 0}, "compare": {}, "ai": None}
+        daily = report.render_push_text(payload)
+        assert "## 📊" in daily and "✅" in daily
+        assert "AI 总结" not in daily
+        assert len(daily) <= 600
+        report.store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ---------------------------------------------------------------- 指标与日报
 @check("指标：安全评分按扣分项累减")
 def _():
