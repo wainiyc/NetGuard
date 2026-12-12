@@ -134,5 +134,6 @@
 - 程序产物：`releases/v0.1.0/bin/NetGuard-v0.1.0.tar.gz`
 - tag：`v0.1.0`（**仍指向首次发布的提交 `21cccc96ad992d8e4f575dea303812403f441070`，
   本次覆盖更新未移动 tag**）
-- 本次覆盖更新的提交哈希：待推送后回填
+- 本次覆盖更新的提交哈希：`f780e5a14e138d28c07ee6767e2d1d0fa3c64fcc`
+  （本条 CHANGELOG 的哈希回填是紧随其后的一个 docs 提交，main HEAD 以远端为准）
 - 仓库：https://github.com/wainiyc/NetGuard
