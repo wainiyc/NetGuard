@@ -249,7 +249,7 @@ Engine.run_once()
 ## 7. 测试方式
 
 ```bash
-python3 netguard.py selftest      # 工作区 42 项，全部用标准库，不依赖 pytest
+python3 netguard.py selftest      # 工作区 43 项，全部用标准库，不依赖 pytest
 ```
 
 覆盖范围：工具函数、配置与脱敏、存储 CRUD 与聚合、站点日志解析与规则命中、

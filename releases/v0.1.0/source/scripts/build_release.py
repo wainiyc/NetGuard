@@ -33,14 +33,19 @@ INCLUDE = [
 ]
 
 # 永不进包
-EXCLUDE_DIRS = {"__pycache__", ".git", "data", "logs", "releases", ".workbuddy"}
+EXCLUDE_DIRS = {"__pycache__", ".git", "data", "logs", "releases", ".workbuddy",
+                "screenshots"}  # docs/screenshots 只用于文档预览，不进部署包
 EXCLUDE_SUFFIX = (".pyc", ".pyo", ".db", ".log", ".sqlite")
+# 介绍性文章与其配图只用于对外展示，不进运行产物（配图排除后文章里的图片引用会悬空，故一并排除）
+EXCLUDE_FILES = {"NetGuard-项目介绍.md"}
 
 
 def _ignore(dirpath, names):
     out = []
     for name in names:
         if name in EXCLUDE_DIRS:
+            out.append(name)
+        elif name in EXCLUDE_FILES:
             out.append(name)
         elif name.endswith(EXCLUDE_SUFFIX):
             out.append(name)

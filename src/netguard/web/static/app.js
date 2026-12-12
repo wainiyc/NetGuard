@@ -277,6 +277,17 @@
     if (btn) { switchPage(btn.getAttribute('data-page')); }
   });
   $('menuBtn').onclick = function () { $('sidebar').classList.toggle('open'); };
+  $('infoOk').onclick = closeInfo;
+  $('infoClose').onclick = closeInfo;
+  $('infoModal').onclick = function (ev) {
+    if (ev.target === $('infoModal')) { closeInfo(); }
+  };
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!$('infoModal').classList.contains('hidden')) { closeInfo(); }
+      else if (!$('confirm').classList.contains('hidden')) { $('confirm').classList.add('hidden'); }
+    }
+  });
   $('refreshBtn').onclick = function () {
     api('/api/scan', { method: 'POST' })
       .then(function () { loadPage(STATE.page, true); })
@@ -322,24 +333,43 @@
       (extraClass ? ' ' + extraClass : ''));
     var head = el('div', 'metric-head');
     head.appendChild(el('span', 'metric-name', name));
-    var infoBtn = el('button', 'metric-info-btn', '说明');
+    var infoBtn = el('button', 'metric-info-btn', 'ⓘ 说明');
+    infoBtn.title = '查看「' + name + '」的定义与算法';
     head.appendChild(infoBtn);
     card.appendChild(head);
     card.appendChild(el('div', 'metric-value', value));
     if (metric && metric.usage) { card.appendChild(el('div', 'metric-usage', metric.usage)); }
-
-    var info = el('dl', 'metric-info hidden');
-    [['定义', metric.definition], ['算法', metric.algorithm],
-     ['数据来源', metric.source], ['更新频率', metric.frequency],
-     ['用途', metric.usage]].forEach(function (pair) {
-      if (!pair[1]) { return; }
-      info.appendChild(el('dt', '', pair[0]));
-      info.appendChild(el('dd', '', pair[1]));
-    });
-    infoBtn.onclick = function () { info.classList.toggle('hidden'); };
-    card.appendChild(info);
+    infoBtn.onclick = function () { showInfo(name, value, metric); };
     return card;
   }
+
+  // 指标说明弹窗：点「说明」弹出，避免详情把首页撑高
+  function showInfo(name, value, metric) {
+    $('infoTitle').textContent = 'ⓘ ' + name + ' · 指标说明';
+    var body = $('infoBody');
+    body.innerHTML = '';
+    if (value !== undefined && value !== null) {
+      var cur = el('div', 'info-current');
+      cur.appendChild(el('span', 'info-current-label', '当前值'));
+      cur.appendChild(el('span', 'info-current-value', String(value)));
+      body.appendChild(cur);
+    }
+    var rows = [['定义', metric && metric.definition], ['算法', metric && metric.algorithm],
+      ['数据来源', metric && metric.source], ['更新频率', metric && metric.frequency],
+      ['用途', metric && metric.usage]].filter(function (p) { return !!p[1]; });
+    if (!rows.length) {
+      body.appendChild(el('div', 'card-sub', '这个指标暂时没有附加说明。'));
+    } else {
+      var dl = el('dl', 'info-list');
+      rows.forEach(function (pair) {
+        dl.appendChild(el('dt', '', pair[0]));
+        dl.appendChild(el('dd', '', pair[1]));
+      });
+      body.appendChild(dl);
+    }
+    $('infoModal').classList.remove('hidden');
+  }
+  function closeInfo() { $('infoModal').classList.add('hidden'); }
 
   function levelTag(level) {
     var tag = el('span', 'tag ' + (LEVEL_CLASS[level] || 'tag-ok'),
@@ -509,66 +539,180 @@
     container.appendChild(acard);
   }
 
+  function niceCeil(v) {
+    if (!v || v <= 0) { return 1; }
+    var exp = Math.floor(Math.log(v) / Math.LN10);
+    var base = Math.pow(10, exp);
+    var n = v / base;
+    var step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+    return step * base;
+  }
+
+  // 平滑曲线：Catmull-Rom 转三次贝塞尔，控制点做纵向钳制避免溢出画布
+  function smoothPath(points, top, bottom) {
+    if (!points.length) { return ''; }
+    function clamp(y) { return Math.max(top, Math.min(bottom, y)); }
+    var d = 'M ' + points[0].x + ' ' + points[0].y;
+    for (var i = 0; i < points.length - 1; i++) {
+      var p0 = points[i - 1] || points[i];
+      var p1 = points[i];
+      var p2 = points[i + 1];
+      var p3 = points[i + 2] || p2;
+      var c1x = p1.x + (p2.x - p0.x) / 6;
+      var c1y = clamp(p1.y + (p2.y - p0.y) / 6);
+      var c2x = p2.x - (p3.x - p1.x) / 6;
+      var c2y = clamp(p2.y - (p3.y - p1.y) / 6);
+      d += ' C ' + c1x + ' ' + c1y + ' ' + c2x + ' ' + c2y + ' ' + p2.x + ' ' + p2.y;
+    }
+    return d;
+  }
+
+  // 仿宝塔面板流量统计：平滑面积图 + 渐变 + 网格 + 刻度 + 峰值/均值 + 悬停提示
   function renderTrafficChart(series) {
-    var wrap = el('div');
+    var wrap = el('div', 'traffic');
     if (!series || !series.length) {
       wrap.appendChild(el('div', 'card-sub', '还没有流量采样数据，等下一轮扫描。'));
       return wrap;
     }
     var rows = series.slice().reverse();
-    var max = 1;
-    rows.forEach(function (r) { if (r.bytes_total > max) { max = r.bytes_total; } });
-    var width = 680, height = 160, pad = 24;
-    var barW = Math.max(6, Math.floor((width - pad * 2) / rows.length) - 4);
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-    svg.setAttribute('class', 'chart');
+    var values = rows.map(function (r) { return Number(r.bytes_total) || 0; });
+    var total = values.reduce(function (a, b) { return a + b; }, 0);
+    var max = Math.max.apply(null, values.concat([1]));
+    var avg = total / values.length;
+    var peakIdx = values.indexOf(max);
+    var nice = niceCeil(max);
+    var peakRow = rows[peakIdx] || {};
+
+    // 图例 + 统计条
+    var legend = el('div', 'traffic-legend');
+    var dot = el('span', 'traffic-dot');
+    legend.appendChild(dot);
+    legend.appendChild(el('span', '', '主网卡流量（入+出）'));
+    legend.appendChild(el('span', 'traffic-range', '最近 ' + rows.length + ' 小时'));
+    wrap.appendChild(legend);
+
+    var stats = el('div', 'traffic-stats');
+    [['⇅ 总流量', fmtBytes(total)], ['▲ 峰值', fmtBytes(max)],
+     ['≈ 均值', fmtBytes(avg)], ['◷ 峰值时段', String(peakRow.hour || '').slice(-5) || '—']
+    ].forEach(function (pair) {
+      var box = el('div', 'traffic-stat');
+      box.appendChild(el('span', 'traffic-stat-label', pair[0]));
+      box.appendChild(el('span', 'traffic-stat-value mono', pair[1]));
+      stats.appendChild(box);
+    });
+    wrap.appendChild(stats);
+
+    var SVGNS = 'http://www.w3.org/2000/svg';
+    var W = 1000, H = 220, top = 14, bottom = H - 14;
+    var plot = el('div', 'traffic-plot');
+    var svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'traffic-svg');
     svg.setAttribute('preserveAspectRatio', 'none');
-    var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-    var grad = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
-    grad.setAttribute('id', 'ngBar');
+
+    var defs = document.createElementNS(SVGNS, 'defs');
+    var grad = document.createElementNS(SVGNS, 'linearGradient');
+    grad.setAttribute('id', 'ngArea');
     grad.setAttribute('x1', '0'); grad.setAttribute('y1', '0');
     grad.setAttribute('x2', '0'); grad.setAttribute('y2', '1');
-    [['0%', '#3DDC84'], ['100%', 'rgba(61,220,132,.32)']].forEach(function (stopDef) {
-      var stop = document.createElementNS('http://www.w3.org/2000/svg', 'stop');
-      stop.setAttribute('offset', stopDef[0]);
-      stop.setAttribute('stop-color', stopDef[1]);
+    [['0%', 'rgba(61,220,132,.40)'], ['70%', 'rgba(61,220,132,.10)'],
+     ['100%', 'rgba(61,220,132,0)']].forEach(function (s) {
+      var stop = document.createElementNS(SVGNS, 'stop');
+      stop.setAttribute('offset', s[0]); stop.setAttribute('stop-color', s[1]);
       grad.appendChild(stop);
     });
     defs.appendChild(grad);
     svg.appendChild(defs);
-    for (var g = 1; g <= 3; g++) {
-      var line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      var gy = height - pad - ((height - pad * 2) / 4) * g;
-      line.setAttribute('x1', pad); line.setAttribute('x2', width - pad);
+
+    // 横向网格 + Y 轴刻度（HTML 覆盖，避免 preserveAspectRatio 拉伸文字）
+    var ylabels = el('div', 'traffic-ylabels');
+    for (var g = 0; g <= 4; g++) {
+      var gy = top + (bottom - top) * g / 4;
+      var line = document.createElementNS(SVGNS, 'line');
+      line.setAttribute('x1', '0'); line.setAttribute('x2', W);
       line.setAttribute('y1', gy); line.setAttribute('y2', gy);
-      line.setAttribute('class', 'chart-grid');
+      line.setAttribute('class', g === 4 ? 'traffic-grid base' : 'traffic-grid');
       svg.appendChild(line);
+      var yl = el('span', 'traffic-ylabel', fmtBytes(nice * (4 - g) / 4));
+      yl.style.top = (gy / H * 100) + '%';
+      ylabels.appendChild(yl);
     }
-    rows.forEach(function (row, idx) {
-      var h = Math.max(2, Math.round((row.bytes_total / max) * (height - pad * 2)));
-      var x = pad + idx * ((width - pad * 2) / rows.length);
-      var rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      rect.setAttribute('x', x);
-      rect.setAttribute('y', height - pad - h);
-      rect.setAttribute('width', barW);
-      rect.setAttribute('height', h);
-      rect.setAttribute('rx', '3');
-      rect.setAttribute('class', 'chart-bar');
-      var title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      title.textContent = row.hour + '：' + fmtBytes(row.bytes_total);
-      rect.appendChild(title);
-      svg.appendChild(rect);
-      if (idx % Math.ceil(rows.length / 6) === 0) {
-        var label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        label.setAttribute('x', x);
-        label.setAttribute('y', height - 8);
-        label.setAttribute('class', 'chart-axis');
-        label.textContent = String(row.hour).slice(-5);
-        svg.appendChild(label);
+
+    var pts = rows.map(function (r, i) {
+      var x = rows.length === 1 ? W / 2 : (i / (rows.length - 1)) * W;
+      var y = bottom - (values[i] / nice) * (bottom - top);
+      return { x: x, y: y, row: r, v: values[i] };
+    });
+    var linePath = smoothPath(pts, top, bottom);
+    var areaPath = linePath + ' L ' + pts[pts.length - 1].x + ' ' + bottom +
+      ' L ' + pts[0].x + ' ' + bottom + ' Z';
+
+    var area = document.createElementNS(SVGNS, 'path');
+    area.setAttribute('d', areaPath); area.setAttribute('class', 'traffic-area');
+    svg.appendChild(area);
+    var curve = document.createElementNS(SVGNS, 'path');
+    curve.setAttribute('d', linePath); curve.setAttribute('class', 'traffic-line');
+    svg.appendChild(curve);
+
+    // 峰值点标记
+    var pk = pts[peakIdx];
+    if (pk) {
+      var pd = document.createElementNS(SVGNS, 'circle');
+      pd.setAttribute('cx', pk.x); pd.setAttribute('cy', pk.y);
+      pd.setAttribute('r', '4'); pd.setAttribute('class', 'traffic-peak');
+      svg.appendChild(pd);
+    }
+
+    // 悬停十字线 + 圆点
+    var hLine = document.createElementNS(SVGNS, 'line');
+    hLine.setAttribute('y1', top); hLine.setAttribute('y2', bottom);
+    hLine.setAttribute('class', 'traffic-hover-line hidden');
+    svg.appendChild(hLine);
+    var hDot = document.createElementNS(SVGNS, 'circle');
+    hDot.setAttribute('r', '5'); hDot.setAttribute('class', 'traffic-hover-dot hidden');
+    svg.appendChild(hDot);
+
+    plot.appendChild(svg);
+    plot.appendChild(ylabels);
+
+    // X 轴时间标签（最多 6 个）
+    var xlabels = el('div', 'traffic-xlabels');
+    var stepX = Math.max(1, Math.ceil(rows.length / 6));
+    pts.forEach(function (p, i) {
+      if (i % stepX === 0 || i === pts.length - 1) {
+        var lb = el('span', 'traffic-xlabel', String(p.row.hour || '').slice(-5));
+        lb.style.left = (p.x / W * 100) + '%';
+        xlabels.appendChild(lb);
       }
     });
-    wrap.appendChild(svg);
+    plot.appendChild(xlabels);
+
+    var tip = el('div', 'traffic-tip hidden');
+    plot.appendChild(tip);
+    wrap.appendChild(plot);
+
+    // 悬停交互：按鼠标位置找最近采样点
+    svg.addEventListener('mousemove', function (ev) {
+      var rect = svg.getBoundingClientRect();
+      var ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      var idx = Math.round(ratio * (pts.length - 1));
+      var p = pts[idx];
+      if (!p) { return; }
+      hLine.setAttribute('x1', p.x); hLine.setAttribute('x2', p.x);
+      hLine.classList.remove('hidden');
+      hDot.setAttribute('cx', p.x); hDot.setAttribute('cy', p.y);
+      hDot.classList.remove('hidden');
+      tip.innerHTML = '';
+      tip.appendChild(el('div', 'traffic-tip-time', p.row.hour || ''));
+      tip.appendChild(el('div', 'traffic-tip-val', fmtBytes(p.v)));
+      var left = (p.x / W * 100);
+      tip.style.left = Math.max(9, Math.min(91, left)) + '%';
+      tip.style.top = Math.max(4, (p.y / H * 100) - 2) + '%';
+      tip.classList.remove('hidden');
+    });
+    svg.addEventListener('mouseleave', function () {
+      hLine.classList.add('hidden'); hDot.classList.add('hidden'); tip.classList.add('hidden');
+    });
     return wrap;
   }
 
@@ -775,9 +919,10 @@
       return;
     }
 
-    var timeline = el('div', 'timeline');
+    var timeline = el('div', 'timeline alert-timeline');
     alerts.forEach(function (a) {
       var item = el('div', 'timeline-item level-' + (a.level || 1));
+      item.setAttribute('data-alert-id', String(a.id));
       item.appendChild(levelTag(a.level));
       var body = el('div', 'timeline-body');
       var titleRow = el('div', 'timeline-title-row');
@@ -808,13 +953,9 @@
       }
 
       var actions = el('div', 'table-actions');
-      if (a.status !== 'false_positive') {
-        var fp = el('button', 'btn btn-sm', '标为误报');
-        fp.onclick = function () { markFalsePositive(a); };
-        actions.appendChild(fp);
-      } else {
-        actions.appendChild(el('span', 'tag tag-ok', '已标为误报'));
-      }
+      var fp = el('button', 'btn btn-sm', '🚫 标为误报');
+      fp.onclick = function () { markFalsePositive(a, item); };
+      actions.appendChild(fp);
       body.appendChild(actions);
       item.appendChild(body);
       timeline.appendChild(item);
@@ -831,15 +972,26 @@
     return map[status] || status;
   }
 
-  function markFalsePositive(alert) {
+  function markFalsePositive(alert, item) {
     confirmDialog('标为误报',
-      '标为误报后，这条告警的同类问题不再重复告警；' +
+      '这条告警会立即从列表清除，同类问题不再重复告警；' +
       '如果它关联了设备，会自动加入白名单。10 秒内可以撤销。',
       null, function () {
         api('/api/alerts/false-positive', { method: 'POST', body: { id: alert.id } })
           .then(function (res) {
-            showUndo('已标为误报', res.data.audit_id);
-            loadPage('alerts', true);
+            // 立即从当前列表移除，不整页重刷，视觉上"点亮即清除"
+            if (item && item.parentNode) {
+              item.classList.add('fp-removing');
+              setTimeout(function () {
+                if (item.parentNode) { item.parentNode.removeChild(item); }
+                // 移除后如果列表空了，补一个空态
+                var tl = $('page-alerts').querySelector('.timeline');
+                if (tl && !tl.children.length) { loadPage('alerts', true); }
+              }, 220);
+            } else {
+              loadPage('alerts', true);
+            }
+            showUndo('已标为误报，已从列表清除', res.data.audit_id);
           })
           .catch(function (err) { alert('操作失败：' + err.message); });
       });

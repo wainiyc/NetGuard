@@ -651,7 +651,10 @@ class Handler(BaseHTTPRequestHandler):
         offset = util.safe_int(first("offset"), 0)
         since = util.safe_int(first("since"), 0) or None
         until = util.safe_int(first("until"), 0) or None
-        rows = self.ctx.store.list_alerts(since, until, level, category, status, limit, offset)
+        # 标为误报的告警从活动列表清除；白名单页仍可查看抑制规则并撤销
+        exclude = None if status == "false_positive" else "false_positive"
+        rows = self.ctx.store.list_alerts(since, until, level, category, status,
+                                          limit, offset, exclude_status=exclude)
         for row in rows:
             row["level_name"] = {3: "高危", 2: "注意", 1: "提示"}.get(row["level"], "提示")
             row["ai"] = _safe_json(row.get("ai_json", ""))

@@ -125,6 +125,34 @@ def _():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("告警：标记误报后从活动列表清除（exclude_status）")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        store = Store(os.path.join(tmp, "t.db"))
+        base = {"level": 3, "rule_id": "FR-15", "category": "site", "title": "x",
+                "detail": "", "target_key": "k", "device_mac": "", "src_ip": "",
+                "first_ts": 100, "last_ts": 100, "count": 1, "status": "new",
+                "notify_status": "sent", "ai_json": "", "created_ts": 100}
+        store.insert_alert(base)
+        other = dict(base, rule_id="FR-09", target_key="k2")
+        store.insert_alert(other)
+        assert len(store.list_alerts()) == 2
+        # 把 FR-15 那条标为误报
+        fp_row = [r for r in store.list_alerts() if r["rule_id"] == "FR-15"][0]
+        first_id = fp_row["id"]
+        store.set_alert_status(first_id, "false_positive")
+        # 默认排除误报：只剩 FR-09
+        active = store.list_alerts(exclude_status="false_positive")
+        assert len(active) == 1 and active[0]["rule_id"] == "FR-09"
+        # 显式查误报可见
+        fps = store.list_alerts(status="false_positive")
+        assert len(fps) == 1 and fps[0]["id"] == first_id
+        store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @check("存储：流量与在线设备按小时聚合")
 def _():
     tmp = tempfile.mkdtemp()

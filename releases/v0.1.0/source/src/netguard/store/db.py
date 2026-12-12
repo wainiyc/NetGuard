@@ -372,7 +372,7 @@ class Store(object):
         return self.query_one("SELECT * FROM alerts WHERE id=?", (alert_id,))
 
     def list_alerts(self, since_ts=None, until_ts=None, level=None, category=None,
-                    status=None, limit=200, offset=0):
+                    status=None, limit=200, offset=0, exclude_status=None):
         sql = "SELECT * FROM alerts WHERE 1=1"
         params = []
         if since_ts:
@@ -390,6 +390,9 @@ class Store(object):
         if status:
             sql += " AND status = ?"
             params.append(status)
+        if exclude_status:
+            sql += " AND status != ?"
+            params.append(exclude_status)
         sql += " ORDER BY last_ts DESC, id DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
         return self.query(sql, params)
