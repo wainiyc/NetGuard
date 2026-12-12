@@ -74,5 +74,5 @@
 - 源码快照：`releases/v0.1.0/source/`
 - 程序产物：`releases/v0.1.0/bin/NetGuard-v0.1.0.tar.gz`
 - tag：`v0.1.0`
-- 提交哈希：待推送后回填
+- 提交哈希：`21cccc96ad992d8e4f575dea303812403f441070`（tag v0.1.0 指向的提交）
 - 仓库：https://github.com/wainiyc/NetGuard
