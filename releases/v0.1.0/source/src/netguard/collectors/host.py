@@ -106,10 +106,15 @@ class AuthLogResult(object):
         self.success = []        # [(ip, user)]
         self.lines_read = 0
         self.path = ""
+        self.baseline = False    # 本轮只建了基线，没有解析历史行
 
 
-def read_auth_log(store, paths, max_lines=20000):
-    """按 inode + 偏移增量读取认证日志，解析失败与成功登录。"""
+def read_auth_log(store, paths, max_lines=20000, skip_history=False):
+    """按 inode + 偏移增量读取认证日志，解析失败与成功登录。
+
+    skip_history=True 时，首次见到该文件只把偏移记到末尾、不解析历史行，
+    避免部署当天把过去几个月积压的爆破记录一次性全判成新告警。
+    """
     result = AuthLogResult()
     path = ""
     for candidate in paths or []:
@@ -130,6 +135,10 @@ def read_auth_log(store, paths, max_lines=20000):
         offset = record["offset"]
     elif record and record["inode"] == inode and record["offset"] > size:
         offset = 0  # 日志被截断（轮转后重建），从头读
+    elif not record and skip_history:
+        result.baseline = True
+        store.set_offset(path, inode, size, util.now_ts())
+        return result
 
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -410,12 +419,14 @@ class HostCollector(object):
     def _check_auth(self, ts, snapshot):
         findings = []
         paths = self.cfg.get("host.auth_log_paths", []) or []
-        result = read_auth_log(self.store, paths)
+        skip_history = bool(self.cfg.get("host.auth_first_run_skip_history", True))
+        result = read_auth_log(self.store, paths, skip_history=skip_history)
         snapshot["auth"] = {
             "path": result.path,
             "lines_read": result.lines_read,
             "failures": result.failures,
             "success": result.success,
+            "baseline": result.baseline,
         }
         if not result.path:
             return findings

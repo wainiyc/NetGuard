@@ -987,9 +987,167 @@
   }
 
   // ---------------------------------------------------------------- 设置
+  function secretField(label, key, placeholder, configured, inputs) {
+    var box = el('div');
+    box.appendChild(el('label', 'field-label', label + (configured ? '（已配置，留空则保持不变）' : '')));
+    var input = el('input', 'input');
+    input.type = 'password';
+    input.placeholder = configured ? '已配置，留空保持不变' : placeholder;
+    input.autocomplete = 'off';
+    inputs[key] = input;
+    box.appendChild(input);
+    if (configured) {
+      var clear = el('button', 'btn btn-ghost btn-sm', '清除这一项');
+      clear.style.marginTop = '8px';
+      clear.onclick = function () {
+        if (!confirm('确定清除「' + label + '」？清除后需要重新填写才能恢复功能。')) { return; }
+        var body = {};
+        body[key] = null;
+        api('/api/settings', { method: 'POST', body: body })
+          .then(function () { loadPage('settings', true); alert('已清除。'); })
+          .catch(function (err) { alert('清除失败：' + err.message); });
+      };
+      box.appendChild(clear);
+    }
+    return box;
+  }
+
+  function toggleField(label, key, checked, inputs) {
+    var box = el('div');
+    box.appendChild(el('label', 'field-label', label));
+    var sel = el('select', 'input');
+    [['false', '关闭'], ['true', '开启']].forEach(function (opt) {
+      var o = el('option', '', opt[1]);
+      o.value = opt[0];
+      if (String(checked) === opt[0]) { o.selected = true; }
+      sel.appendChild(o);
+    });
+    inputs[key] = sel;
+    box.appendChild(sel);
+    return box;
+  }
+
+  function textField(label, key, value, placeholder, inputs) {
+    var box = el('div');
+    box.appendChild(el('label', 'field-label', label));
+    var input = el('input', 'input');
+    input.value = value === null || value === undefined ? '' : value;
+    input.placeholder = placeholder || '';
+    inputs[key] = input;
+    box.appendChild(input);
+    return box;
+  }
+
+  function saveChannel(inputs, keys) {
+    var body = {};
+    keys.forEach(function (key) {
+      var node = inputs[key];
+      if (!node) { return; }
+      var raw = node.value;
+      if (key === 'dingtalk.enabled' || key === 'ai.enabled' || key === 'ai.desensitize') {
+        body[key] = raw === 'true';
+      } else if (node.type === 'password') {
+        // 留空表示不改，避免把已配置的密钥冲掉
+        if (raw.trim()) { body[key] = raw.trim(); }
+      } else {
+        body[key] = raw.trim();
+      }
+    });
+    api('/api/settings', { method: 'POST', body: body })
+      .then(function () { loadPage('settings', true); alert('已保存，立即生效。'); })
+      .catch(function (err) { alert('保存失败：' + err.message + '\n' + (err.hint || '')); });
+  }
+
   function renderSettings(container, data) {
     container.innerHTML = '';
+
+    // ---- 推送与 AI 通道（可在线配置） ----
+    var chan = el('div', 'card');
+    chan.appendChild(el('div', 'card-title', '推送与 AI 通道'));
+    chan.appendChild(el('div', 'card-sub',
+      '钉钉和 DeepSeek 都在这里填，填完点保存立即生效，不用改配置文件。' +
+      '密钥只写进本机 config/config.json，看板不会回显明文。'));
+
+    var cin = {};
+    var dt = data.dingtalk;
+    var ai = data.ai || {};
+
+    chan.appendChild(el('div', 'card-title', '钉钉机器人'));
+    var dtGrid = el('div', 'grid grid-2');
+    dtGrid.appendChild(toggleField('启用钉钉推送', 'dingtalk.enabled', dt.enabled, cin));
+    dtGrid.appendChild(textField('自定义关键词（不用加签就填这个）', 'dingtalk.keyword',
+      dt.keyword, '例如 NetGuard', cin));
+    dtGrid.appendChild(secretField('机器人 Webhook 地址', 'dingtalk.webhook',
+      'https://oapi.dingtalk.com/robot/send?access_token=...', dt.configured, cin));
+    dtGrid.appendChild(secretField('加签密钥（选了加签才填）', 'dingtalk.secret',
+      'SEC 开头的密钥', dt.has_secret, cin));
+    dtGrid.appendChild(secretField('备用 Webhook（可选）', 'dingtalk.backup_webhook',
+      '主通道失败时自动改走这里', dt.has_backup, cin));
+    chan.appendChild(dtGrid);
+
+    var dtBtnRow = el('div');
+    dtBtnRow.style.marginTop = '16px';
+    var dtSave = el('button', 'btn btn-primary', '保存钉钉设置');
+    dtSave.onclick = function () { saveChannel(cin, ['dingtalk.enabled', 'dingtalk.keyword',
+      'dingtalk.webhook', 'dingtalk.secret', 'dingtalk.backup_webhook']); };
+    dtBtnRow.appendChild(dtSave);
+    var dtTest = el('button', 'btn', '发一条测试消息');
+    dtTest.style.marginLeft = '8px';
+    dtTest.onclick = function () {
+      dtTest.disabled = true;
+      dtTest.textContent = '发送中…';
+      api('/api/settings/test-dingtalk', { method: 'POST', body: {} })
+        .then(function (res) {
+          alert('钉钉已收到测试消息（' + res.data.channel + '）。' + (res.data.note || ''));
+        })
+        .catch(function (err) {
+          alert('测试失败：' + err.message + '\n' + (err.hint || ''));
+        })
+        .then(function () { dtTest.disabled = false; dtTest.textContent = '发一条测试消息'; });
+    };
+    dtBtnRow.appendChild(dtTest);
+    chan.appendChild(dtBtnRow);
+
+    chan.appendChild(el('div', 'card-title', 'DeepSeek 研判'));
+    chan.lastChild.style.marginTop = '24px';
+    var aiGrid = el('div', 'grid grid-2');
+    aiGrid.appendChild(toggleField('启用 AI 研判', 'ai.enabled', ai.enabled, cin));
+    aiGrid.appendChild(textField('模型', 'ai.model', ai.model, 'deepseek-chat', cin));
+    aiGrid.appendChild(secretField('API Key', 'ai.api_key',
+      'sk- 开头的密钥', ai.has_key, cin));
+    aiGrid.appendChild(textField('接口地址', 'ai.base_url', ai.base_url,
+      'https://api.deepseek.com', cin));
+    aiGrid.appendChild(toggleField('发往 AI 前脱敏', 'ai.desensitize',
+      ai.desensitize !== false, cin));
+    chan.appendChild(aiGrid);
+
+    var aiBtnRow = el('div');
+    aiBtnRow.style.marginTop = '16px';
+    var aiSave = el('button', 'btn btn-primary', '保存 AI 设置');
+    aiSave.onclick = function () { saveChannel(cin, ['ai.enabled', 'ai.model',
+      'ai.api_key', 'ai.base_url', 'ai.desensitize']); };
+    aiBtnRow.appendChild(aiSave);
+    var aiTest = el('button', 'btn', '测试连通');
+    aiTest.style.marginLeft = '8px';
+    aiTest.onclick = function () {
+      aiTest.disabled = true;
+      aiTest.textContent = '测试中…';
+      api('/api/settings/test-ai', { method: 'POST', body: {} })
+        .then(function (res) {
+          alert('DeepSeek 连通正常（模型 ' + res.data.model + '）。' +
+                (res.data.reply ? '\n模型回复：' + res.data.reply : ''));
+        })
+        .catch(function (err) {
+          alert('测试失败：' + err.message + '\n' + (err.hint || ''));
+        })
+        .then(function () { aiTest.disabled = false; aiTest.textContent = '测试连通'; });
+    };
+    aiBtnRow.appendChild(aiTest);
+    chan.appendChild(aiBtnRow);
+    container.appendChild(chan);
+
     var card = el('div', 'card');
+    card.style.marginTop = '16px';
     card.appendChild(el('div', 'card-title', '阈值与节奏'));
     card.appendChild(el('div', 'card-sub', '改完点保存立即生效，下一轮扫描就用新值。'));
 
@@ -1057,7 +1215,7 @@
     });
     statusCard.appendChild(kv);
     statusCard.appendChild(el('div', 'card-sub',
-      '密钥类配置（webhook、secret、api_key）只在 config/config.json 里改，看板不显示也不回传。'));
+      '密钥类配置（webhook、secret、api_key）现在可以在上面的表单里直接填写和修改。'));
     container.appendChild(statusCard);
 
     var reportCard = el('div', 'card');

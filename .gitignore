@@ -13,6 +13,9 @@ config/dingtalk.json
 config/ai.json
 config/auth.json
 
+# ---- 可再生数据（用 scripts/update_oui.py 重新生成）----
+config/oui.json
+
 # ---- 运行数据 ----
 data/
 logs/

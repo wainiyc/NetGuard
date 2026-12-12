@@ -66,6 +66,15 @@ class DeepSeekAnalyzer(object):
 
     # -- 配置 -------------------------------------------------------------
     @property
+    def desensitize(self):
+        """脱敏开关实时读取，改完配置立即生效。"""
+        return bool(self.cfg.get("ai.desensitize", True))
+
+    def _sync_desensitizer(self):
+        self.desensitizer.enabled = self.desensitize
+        self.desensitizer.reset()
+
+    @property
     def enabled(self):
         return bool(self.cfg.get("ai.enabled", False) and self.cfg.get("ai.api_key", ""))
 
@@ -164,7 +173,7 @@ class DeepSeekAnalyzer(object):
         hostnames = []
         if device and device.get("hostname"):
             hostnames.append(device["hostname"])
-        self.desensitizer.reset()
+        self._sync_desensitizer()
         self.desensitizer.register_hostnames(hostnames)
         safe_context = self.desensitizer.payload(context)
 
@@ -178,7 +187,7 @@ class DeepSeekAnalyzer(object):
 
     def summarize_daily(self, stats):
         """FR-31：日报 AI 段落。失败返回 None，由调用方发纯数据版。"""
-        self.desensitizer.reset()
+        self._sync_desensitizer()
         safe = self.desensitizer.payload(stats)
         prompt = DAILY_PROMPT % json.dumps(safe, ensure_ascii=False, indent=2)
         result = self._call(prompt)
@@ -192,7 +201,7 @@ class DeepSeekAnalyzer(object):
 
     def profile_logs(self, stats):
         """FR-32（P2）：把聚合后的异常统计交给模型归纳攻击手法。"""
-        self.desensitizer.reset()
+        self._sync_desensitizer()
         safe = self.desensitizer.payload(stats)
         prompt = PROFILE_PROMPT % json.dumps(safe, ensure_ascii=False, indent=2)
         result = self._call(prompt)
@@ -202,9 +211,21 @@ class DeepSeekAnalyzer(object):
         return result
 
     def status(self):
-        """给看板与自检用的状态描述。"""
+        """给看板与自检用的状态描述。不回传任何密钥明文。"""
         if not self.cfg.get("ai.enabled", False):
-            return {"enabled": False, "state": "未启用", "last_error": ""}
+            return {"enabled": False, "state": "未启用", "last_error": "",
+                    "model": self.cfg.get("ai.model", "deepseek-chat"),
+                    "base_url": self.cfg.get("ai.base_url", ""),
+                    "has_key": bool(self.cfg.get("ai.api_key", "")),
+                    "desensitize": self.desensitize}
         if not self.cfg.get("ai.api_key", ""):
-            return {"enabled": False, "state": "未配置 api_key", "last_error": ""}
-        return {"enabled": True, "state": "已配置", "last_error": self.last_error}
+            return {"enabled": False, "state": "未配置 API Key", "last_error": "",
+                    "model": self.cfg.get("ai.model", "deepseek-chat"),
+                    "base_url": self.cfg.get("ai.base_url", ""),
+                    "has_key": False,
+                    "desensitize": self.desensitize}
+        return {"enabled": True, "state": "已配置", "last_error": self.last_error,
+                "model": self.cfg.get("ai.model", "deepseek-chat"),
+                "base_url": self.cfg.get("ai.base_url", ""),
+                "has_key": True,
+                "desensitize": self.desensitize}

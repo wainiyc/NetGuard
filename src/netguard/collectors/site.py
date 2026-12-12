@@ -166,6 +166,7 @@ class SiteCollector(object):
                 "path": path, "site": site,
                 "lines": stat["lines"], "offset": stat["offset"],
                 "rotated": stat["rotated"], "skipped": stat["skipped"],
+                "baseline": stat.get("baseline", False),
             })
             total_lines += stat["lines"]
             for entry in stat["entries"]:
@@ -223,8 +224,14 @@ class SiteCollector(object):
 
     # -- 增量读取 ---------------------------------------------------------
     def _read_incremental(self, path):
-        """按 inode + 偏移增量读取。返回 dict。"""
-        result = {"lines": 0, "offset": 0, "rotated": False, "skipped": 0, "entries": []}
+        """按 inode + 偏移增量读取。返回 dict。
+
+        首次见到某个日志文件时，默认只把偏移记到文件末尾、不分析历史内容
+        （site.first_run_skip_history）。否则部署当天会把过去几个月积压的扫描
+        记录一次性全判成"新告警"，把真正需要看的信号淹掉。
+        """
+        result = {"lines": 0, "offset": 0, "rotated": False, "skipped": 0,
+                  "entries": [], "baseline": False}
         sig = util.file_sig(path)
         if not sig:
             return result
@@ -240,6 +247,13 @@ class SiteCollector(object):
                 offset = 0
             else:
                 offset = record["offset"]
+        elif self.cfg.get("site.first_run_skip_history", True):
+            # 首次运行：只建基线，从现在往后的新访问才算数
+            result["baseline"] = True
+            result["offset"] = size
+            result["skipped"] = size
+            self.store.set_offset(path, inode, size, util.now_ts())
+            return result
 
         entries = []
         try:

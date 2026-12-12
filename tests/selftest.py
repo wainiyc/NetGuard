@@ -187,6 +187,7 @@ def _():
     tmp = tempfile.mkdtemp()
     try:
         cfg = make_cfg(tmp)
+        cfg.set("site.first_run_skip_history", False)   # 关掉跳历史，验证逐行读取
         store = Store(cfg.db_path)
         collector = site_mod.SiteCollector(cfg, store)
         log_path = os.path.join(tmp, "site.log")
@@ -207,6 +208,62 @@ def _():
             fh.write(line)
         fourth = collector._read_incremental(log_path)
         assert fourth["rotated"] is True and fourth["lines"] == 1
+        store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@check("站点：首次运行只建偏移基线，历史记录不算新告警")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        assert cfg.get("site.first_run_skip_history") is True
+        store = Store(cfg.db_path)
+        collector = site_mod.SiteCollector(cfg, store)
+        log_path = os.path.join(tmp, "site.log")
+        line = ('203.0.113.9 - - [12/Dec/2026:10:00:01 +0800] '
+                '"GET /.env HTTP/1.1" 200 10 "-" "ua"\n')
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write(line * 5)
+        first = collector._read_incremental(log_path)
+        assert first["baseline"] is True, "首次应只建基线"
+        assert first["lines"] == 0 and first["entries"] == [], "历史行不应被解析"
+        assert first["offset"] == os.path.getsize(log_path), "偏移应记到文件末尾"
+
+        # 基线之后的新增内容照常分析
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+        second = collector._read_incremental(log_path)
+        assert second["baseline"] is False
+        assert second["lines"] == 1 and len(second["entries"]) == 1
+        store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@check("主机：首次运行只建认证日志基线，历史爆破不算新告警")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        store = Store(cfg.db_path)
+        log_path = os.path.join(tmp, "auth.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write("Dec 12 10:00:01 h sshd[1]: Failed password for invalid user "
+                     "admin from 1.2.3.4 port 22 ssh2\n" * 20)
+        first = host_mod.read_auth_log(store, [log_path], skip_history=True)
+        assert first.baseline is True
+        assert first.lines_read == 0 and not first.failures, "历史行不应被解析"
+        assert store.get_offset(log_path)["offset"] == os.path.getsize(log_path)
+
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write("Dec 12 10:00:02 h sshd[1]: Failed password for root "
+                     "from 5.6.7.8 port 22 ssh2\n")
+        second = host_mod.read_auth_log(store, [log_path], skip_history=True)
+        assert second.baseline is False
+        assert second.lines_read == 1
+        assert second.failures.get("5.6.7.8") == 1
         store.close()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -655,6 +712,138 @@ def _():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@check("看板：在线配置钉钉与 DeepSeek（保存、校验、不回显密钥）")
+def _():
+    tmp = tempfile.mkdtemp()
+    try:
+        cfg = make_cfg(tmp)
+        cfg.path = os.path.join(tmp, "config.json")
+        cfg.set("web.port", 18766)
+        cfg.set("web.host", "127.0.0.1")
+        engine = Engine(cfg, logger=None)
+        from netguard.web import WebServer
+        server = WebServer(engine, logger=None)
+        server.start()
+        try:
+            import urllib.request
+            import urllib.error
+
+            base = "http://127.0.0.1:18766"
+
+            def call(path, body):
+                req = urllib.request.Request(
+                    base + path, data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+
+            body = json.dumps({"password": "abc123"}).encode("utf-8")
+            req = urllib.request.Request(base + "/api/login", data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                cookie = resp.headers.get("Set-Cookie", "")
+            token = cookie.split("ng_session=")[1].split(";")[0]
+
+            def authed(path, payload):
+                req = urllib.request.Request(
+                    base + path, data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json",
+                             "Cookie": "ng_session=" + token}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+
+            def authed_get(path):
+                req = urllib.request.Request(base + path,
+                                             headers={"Cookie": "ng_session=" + token})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+
+            # 1) 启用但没填 webhook：必须拒绝，不能"看起来配好了"
+            status, data = authed("/api/settings", {"dingtalk.enabled": True})
+            assert status == 400 and data["ok"] is False, data
+
+            # 2) webhook 格式不对：必须拒绝并说清原因
+            status, data = authed("/api/settings",
+                                  {"dingtalk.webhook": "oapi.dingtalk.com/robot"})
+            assert status == 400 and "http" in data["error"], data
+
+            # 3) 正常保存
+            hook = "https://oapi.dingtalk.com/robot/send?access_token=deadbeef"
+            status, data = authed("/api/settings", {
+                "dingtalk.enabled": True,
+                "dingtalk.webhook": hook,
+                "dingtalk.keyword": "NetGuard",
+                "ai.enabled": True,
+                "ai.api_key": "sk-testkey",
+                "ai.model": "deepseek-chat",
+            })
+            assert status == 200 and data["ok"] is True, data
+            assert cfg.get("dingtalk.webhook") == hook
+            assert cfg.get("ai.api_key") == "sk-testkey"
+            # 落盘了
+            saved = json.load(open(cfg.path, encoding="utf-8"))
+            assert saved["dingtalk"]["webhook"] == hook
+
+            # 4) 回读接口绝不回显密钥明文
+            got = authed_get("/api/settings")
+            blob = json.dumps(got, ensure_ascii=False)
+            assert hook not in blob and "sk-testkey" not in blob
+            assert got["data"]["dingtalk"]["configured"] is True
+            assert got["data"]["ai"]["has_key"] is True
+
+            # 5) 留空表示保持原值
+            status, data = authed("/api/settings", {"dingtalk.webhook": ""})
+            assert status == 200
+            assert cfg.get("dingtalk.webhook") == hook, "留空不应清掉已配置的密钥"
+
+            # 6) null 表示清除；清掉主密钥时对应通道自动关闭，不留半配状态
+            status, data = authed("/api/settings", {"ai.api_key": None})
+            assert status == 200, data
+            assert cfg.get("ai.api_key") == ""
+            assert cfg.get("ai.enabled") is False, "清掉 key 后应自动关闭 AI"
+            assert "AI 研判" in data.get("auto_disabled", [])
+
+            # 7) AI 启用但没 key：拒绝
+            status, data = authed("/api/settings", {"ai.enabled": True})
+            assert status == 400 and data["ok"] is False, data
+
+            # 8) 测试接口在未配置时给出明确原因，不抛 500
+            status, data = authed("/api/settings/test-ai", {})
+            assert status == 400 and data["ok"] is False, data
+            status, data = authed("/api/settings/test-dingtalk", {})
+            assert status in (400, 502) and data["ok"] is False, data
+        finally:
+            server.stop()
+            engine.store.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@check("配置：钉钉与 AI 密钥字段校验规则")
+def _():
+    from netguard.web import server as server_mod
+    assert server_mod._validate_secret(
+        "dingtalk.webhook",
+        "https://oapi.dingtalk.com/robot/send?access_token=abc") == ""
+    assert server_mod._validate_secret("dingtalk.webhook", "ftp://x") != ""
+    assert server_mod._validate_secret("dingtalk.webhook",
+                                       "https://oapi.dingtalk.com/robot/send") != ""
+    assert server_mod._validate_secret("dingtalk.secret", "SEC12345678") == ""
+    assert server_mod._validate_secret("dingtalk.secret", "abc") != ""
+    assert server_mod._validate_secret("ai.api_key", "sk-abc") == ""
+    assert server_mod._validate_secret("ai.api_key", "sk abc") != ""
+    assert server_mod._as_bool("true") is True
+    assert server_mod._as_bool("false") is False
+    assert server_mod._as_bool(True) is True
+
+
+# ---------------------------------------------------------------- 留存
 @check("留存：180 天清理与公网 IP 打码")
 def _():
     tmp = tempfile.mkdtemp()

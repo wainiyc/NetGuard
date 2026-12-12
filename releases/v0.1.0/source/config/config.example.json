@@ -36,6 +36,7 @@
       "/var/log/auth.log",
       "/var/log/secure"
     ],
+    "auth_first_run_skip_history": true,
     "firewall_cmd": "",
     "bt_panel_paths": [
       "/www/server/panel",
@@ -110,7 +111,8 @@
       "auth",
       "session"
     ],
-    "disabled_sites": {}
+    "disabled_sites": {},
+    "first_run_skip_history": true
   },
   "alerts": {
     "dedup_window_minutes": 30,

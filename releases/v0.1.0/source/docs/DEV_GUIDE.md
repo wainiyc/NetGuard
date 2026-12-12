@@ -68,10 +68,12 @@
 只负责「取事实 + 判定异常」，产出 `Finding[]` 与本轮快照，**不写库、不推送**。
 
 - `lan.py`：拓扑推断（路由表 / ipconfig）、并发 ping 唤醒、ARP 读取（`ip neigh` →
-  `/proc/net/arp` → `arp -a`）、网关比对、一 MAC 多 IP、流量增量、随机 MAC。
-- `oui.py`：内置厂商前缀表 + `config/oui.json` 外部补充。
-- `host.py`：监听端口、认证日志增量解析、账号快照、计划任务、防火墙快照、宝塔白名单过滤。
-- `site.py`：日志发现、inode+偏移增量读取、组合日志解析、路径规则匹配、按 IP 聚合。
+  `/proc/net/arp` → `arp -a`）、网关比对、一 MAC 多 IP、流量增量（**只算主网卡**）、随机 MAC。
+- `oui.py`：内置厂商前缀表 + `config/oui.json` 外部补充（用 `scripts/update_oui.py` 生成全量表）。
+- `host.py`：监听端口、认证日志增量解析（**首次运行只建基线**）、账号快照、计划任务、
+  防火墙快照、宝塔白名单过滤。
+- `site.py`：日志发现、inode+偏移增量读取（**首次运行只建基线**）、组合日志解析、
+  路径规则匹配、按 IP 聚合。
 
 ### 3.2 `rules/`（规则收口）
 `RuleEngine` 提供规则注册表查询、入库前过滤（已抑制的不上抛）、级别归一（1~3）。
@@ -90,7 +92,8 @@
 
 ### 3.6 `web/`（看板）
 `server.py` 提供静态资源与 JSON 接口；前端 `app.js` 负责骨架屏、空态、错误态、
-二次确认与 10 秒撤销。
+二次确认与 10 秒撤销。设置页除阈值外，还负责钉钉与 DeepSeek 的在线配置：
+密钥字段只写不回显，带格式校验与「测试」按钮。
 
 ### 3.7 `scheduler.py`（调度）
 `Engine` 串起全部模块：单轮检测、断线补偿、每日任务（日报 + 留存清理）、主循环。
@@ -133,6 +136,16 @@ Finding(rule_id, category, level, title, detail="",
 敏感键（`webhook`、`secret`、`api_key`、`password_sha256`、`backup_webhook`）
 在 `Config.redacted()` 里打码，用于自检输出。
 
+v0.1.0 新增两个开关（默认都开）：
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `site.first_run_skip_history` | `true` | 首次见到某个站点日志只把偏移记到末尾，不分析历史行 |
+| `host.auth_first_run_skip_history` | `true` | 首次读到认证日志只建偏移基线，不把历史爆破算成新告警 |
+
+关掉它们可以让首次部署就把历史记录全部分析一遍，但会产生大量「陈旧告警」，
+只在明确要回溯时临时关闭。
+
 ---
 
 ## 5. 核心流程
@@ -169,6 +182,24 @@ Engine.run_once()
 会话令牌 = `过期时间.随机串.HMAC-SHA256`，Cookie `HttpOnly + SameSite=Lax`，默认 30 天。
 除 `/api/health`、`/api/auth/status`、`/api/login` 外，全部接口要求已登录。
 
+### 5.5 密钥类配置的写入约定
+`POST /api/settings` 对 `SECRET_FIELDS`（`dingtalk.webhook`、`dingtalk.secret`、
+`dingtalk.backup_webhook`、`ai.api_key`）有三种语义：
+
+| 传参 | 行为 |
+|---|---|
+| 字段缺失 | 保持原值 |
+| 空串 / 纯空白 | 保持原值（前端密码框留空即不改动） |
+| `null` | 清除该密钥 |
+
+写入前过 `_validate_secret()`：Webhook 必须 http(s) 开头且含 `access_token=`；
+加签密钥不得短于 8 位；API Key 不得含空格。
+`GET /api/settings` **只回传 `configured` / `has_secret` / `has_key` 这类布尔位**，
+永远不回传明文。
+
+「启用但没配密钥」不会报错拒绝，而是**自动把 `enabled` 关掉**——
+用户想清空密钥时不会卡在死胡同里。
+
 ---
 
 ## 6. 接口一览
@@ -189,8 +220,10 @@ Engine.run_once()
 | GET | `/api/logs` | 站点命中检索（since / until / rule / ip / q） |
 | GET | `/api/reports` | 日报日期列表 |
 | GET | `/api/reports/<day>` | 某天日报详情 |
-| GET | `/api/settings` | 阈值与通道状态（**不回传密钥**） |
-| POST | `/api/settings` | 保存阈值、日报时间、扫描间隔 |
+| GET | `/api/settings` | 阈值与通道状态（**不回传密钥**，只回是否已配置） |
+| POST | `/api/settings` | 保存阈值、日报时间、扫描间隔、钉钉与 AI 配置（含密钥） |
+| POST | `/api/settings/test-dingtalk` | 用当前（或刚填的）配置发一条测试消息 |
+| POST | `/api/settings/test-ai` | 用当前（或刚填的）配置调一次 DeepSeek 验证链路 |
 | GET | `/api/whitelist` | 白名单与误报抑制规则 |
 | GET | `/api/metrics` | 指标口径表 |
 | POST | `/api/scan` | 立即跑一轮 |
@@ -204,16 +237,19 @@ Engine.run_once()
 ## 7. 测试方式
 
 ```bash
-python3 netguard.py selftest      # 35 项，全部用标准库，不依赖 pytest
+python3 netguard.py selftest      # 39 项，全部用标准库，不依赖 pytest
 ```
 
 覆盖范围：工具函数、配置与脱敏、存储 CRUD 与聚合、站点日志解析与规则命中、
-增量读取与轮转、主机正则与宝塔白名单、规则注册表、告警去重/升级/夜间/误报/撤销、
-钉钉关键词与加签、AI 脱敏与 CVE 过滤与降级、安全评分、指标口径完整性、
-日报数据与对比、引擎单轮与断线补偿、看板启动与鉴权、留存清理。
+增量读取与轮转、**首次运行只建基线**、主机正则与宝塔白名单、规则注册表、
+告警去重/升级/夜间/误报/撤销、钉钉关键词与加签、AI 脱敏与 CVE 过滤与降级、
+安全评分、指标口径完整性、日报数据与对比、引擎单轮与断线补偿、看板启动与鉴权、
+**看板在线配置钉钉与 DeepSeek**、留存清理。
 
-**未覆盖**（需真机）：主机域与站点域的真实系统调用、钉钉真实推送、DeepSeek 真实调用、
-7 天长期运行。
+**已在 Ubuntu 真机验证**（v0.1.0）：单轮 4.2 秒、18 台设备、18 个监听端口带进程名、
+7 个 Nginx 日志文件、FR-15 与 FR-09 端到端命中、断线补偿生效。
+
+**仍未覆盖**：钉钉真实推送、DeepSeek 真实调用、7 天长期运行（AC-12）。
 
 ---
 
@@ -221,14 +257,24 @@ python3 netguard.py selftest      # 35 项，全部用标准库，不依赖 pyte
 
 1. 解压到 `/opt/netguard`：
    `sudo tar -xzf NetGuard-v0.1.0.tar.gz -C /opt/netguard --strip-components=1`
-2. `python3 netguard.py init-config` 生成 `config/config.json`，填钉钉、口令、AI key。
-3. 宝塔面板 → 软件商店 → Python 项目 → 添加项目：
+2. `python3 netguard.py init-config` 生成 `config/config.json`。
+   **钉钉与 AI 不用在这里填**，进看板设置页填即可。
+3. 宝塔面板 → 网站 → Python 项目 → 添加项目：
    - 路径 `/opt/netguard`
    - 启动命令 `python3 netguard.py watch web`
-   - 使用系统 Python 解释器，不建虚拟环境
-4. 宝塔安全页放行 8765 端口；**只保留一套防火墙**（宝塔用 firewalld，ufw 会冲突）。
-5. 手机连家里 Wi-Fi 访问 `http://<笔记本内网IP>:8765`，首次访问设置口令。
+   - **解释器必须选面板托管的 Python**（如 3.12.16）。
+     面板会往解释器里装 uwsgi / gunicorn / daphne，Ubuntu 系统 Python 禁用了
+     ensurepip，装依赖会直接失败（v0.1.0 踩过这个坑）。
+   - 运行用户 root（主机域要读 auth.log、iptables-save、ss 的进程名）
+   - 勾选开机自启
+4. 防火墙**只对局域网放行** 8765：
+   `ufw allow from <网段> to any port 8765 proto tcp`。
+   该机若有公网 IP，不要对全网开放看板。
+5. 手机连家里 Wi-Fi 访问 `http://<内网IP>:8765`，首次访问设置口令。
 6. 面板重载或升级造成的中断由断线补偿兜底，看板顶部会标黄。
+7. **进程被杀后宝塔守护进程不会自动拉起**（实测 kill 后 200 秒未重启），
+   需要手动执行 `/www/server/python_project/vhost/scripts/netguard_cmd.sh`。
+   长期挂机建议改用 systemd 单元（`Restart=always`）。
 
 ---
 
@@ -242,5 +288,8 @@ python3 netguard.py selftest      # 35 项，全部用标准库，不依赖 pyte
   在看板设置页 `app.js::renderSettings` 的 `fields` 里加输入框。
 - **加一个看板页面**：在 `index.html` 加导航按钮与 `section`，
   在 `app.js` 的 `PAGE_TITLES` 与 `LOADERS` 里注册。
-- **换完整 OUI 库**：把 `{"AABBCC": "厂商"}` 格式的 JSON 放到 `config/oui.json`，
-  `OuiTable` 会自动合并。
+- **加一个密钥类配置**：在 `web/server.py` 的 `SECRET_FIELDS` 里登记，
+  在 `_validate_secret()` 里加格式校验，在 `_settings()` 里只回传布尔位，
+  前端用密码框并遵守「省略/空串=保持、null=清除」的约定。
+- **换完整 OUI 库**：跑 `python3 scripts/update_oui.py`，会从 IEEE 拉全量注册表
+  生成 `config/oui.json`（约 4 万条、1.5 MB），`OuiTable` 启动时自动合并。

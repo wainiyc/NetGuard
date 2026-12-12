@@ -69,6 +69,8 @@ DEFAULTS = {
             "/var/log/auth.log",
             "/var/log/secure",
         ],
+        # 首次运行只把认证日志偏移记到末尾，不把历史爆破记录算成新告警
+        "auth_first_run_skip_history": True,
         # 防火墙快照命令（留空则自动探测）
         "firewall_cmd": "",
         # 宝塔活动白名单：这些目录下的常规变更默认视为正常（FR-13）
@@ -114,6 +116,8 @@ DEFAULTS = {
         ],
         # 单站点开关：{"站点名": false} 可关闭
         "disabled_sites": {},
+        # 首次见到某个日志文件时只建偏移基线，不把历史访问记录算成新告警
+        "first_run_skip_history": True,
     },
     "alerts": {
         "dedup_window_minutes": 30,

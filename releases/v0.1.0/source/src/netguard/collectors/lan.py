@@ -277,18 +277,23 @@ def _resolve_batch(items, timeout=1.2, workers=16):
 # --------------------------------------------------------------------------
 # 流量读取
 # --------------------------------------------------------------------------
-def _traffic_linux():
+def _traffic_linux(iface=""):
+    """读取指定网卡的累计收发字节数；iface 为空时统计除 lo 外的全部网卡。"""
     total = 0
     text = util.read_text("/proc/net/dev")
     if not text:
         return None
+    matched = False
     for line in text.splitlines()[2:]:
         if ":" not in line:
             continue
-        iface, rest = line.split(":", 1)
-        iface = iface.strip()
-        if iface == "lo":
+        name, rest = line.split(":", 1)
+        name = name.strip()
+        if name == "lo":
             continue
+        if iface and name != iface:
+            continue
+        matched = True
         parts = rest.split()
         if len(parts) < 9:
             continue
@@ -298,6 +303,8 @@ def _traffic_linux():
         except ValueError:
             continue
         total += rx + tx
+    if iface and not matched:
+        return None   # 指定的网卡不存在，别退回去统计全部，否则会重复计数
     return total
 
 
@@ -314,10 +321,14 @@ def _traffic_windows():
     return None
 
 
-def read_traffic_total():
-    """读取累计收发字节数（不含 loopback）。读不到返回 None。"""
+def read_traffic_total(iface=""):
+    """读取累计收发字节数（不含 loopback）。读不到返回 None。
+
+    传入 iface 时只统计该网卡：宿主机上常有 docker0、br-* 等虚拟网卡，
+    它们的流量与物理网卡重叠，全量相加会把同一份流量算两遍，触发假的流量突增。
+    """
     if util.IS_LINUX:
-        return _traffic_linux()
+        return _traffic_linux(iface)
     return _traffic_windows()
 
 
@@ -560,7 +571,7 @@ class LanCollector(object):
     # -- 流量 -------------------------------------------------------------
     def _check_traffic(self, ts, snapshot):
         findings = []
-        total = read_traffic_total()
+        total = read_traffic_total(snapshot.get("iface") or "")
         if total is None:
             return findings
         with self._lock:

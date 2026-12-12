@@ -35,6 +35,41 @@ MIME = {
 
 SESSION_COOKIE = "ng_session"
 
+# 可以在看板里写入的密钥类配置。省略或空串 = 保持原值，null = 清除。
+SECRET_FIELDS = (
+    "dingtalk.webhook",
+    "dingtalk.secret",
+    "dingtalk.backup_webhook",
+    "ai.api_key",
+)
+
+
+def _validate_secret(key, text):
+    """返回问题描述；合法返回空串。"""
+    if len(text) > 500:
+        return "%s 太长了（超过 500 字符）" % key
+    if key in ("dingtalk.webhook", "dingtalk.backup_webhook"):
+        if not (text.startswith("http://") or text.startswith("https://")):
+            return "钉钉 Webhook 必须以 http:// 或 https:// 开头"
+        if "access_token=" not in text:
+            return "钉钉 Webhook 里没有 access_token 参数，可能复制漏了"
+    if key == "dingtalk.secret":
+        if len(text) < 8:
+            return "加签密钥太短，钉钉的加签密钥以 SEC 开头"
+    if key == "ai.api_key":
+        if " " in text:
+            return "API Key 里不能有空格，检查是不是多复制了字符"
+    return ""
+
+
+def _as_bool(value):
+    """把表单传来的开关值转成布尔，容忍字符串。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in ("1", "true", "yes", "on", "开启")
+
 
 class SessionStore(object):
     """口令会话：HMAC 签名的令牌，默认 30 天有效。"""
@@ -309,6 +344,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 self._handle_settings(body)
                 return
+            if path == "/api/settings/test-dingtalk":
+                self._handle_test_dingtalk(body)
+                return
+            if path == "/api/settings/test-ai":
+                self._handle_test_ai(body)
+                return
             if path == "/api/scan":
                 snapshot = self.ctx.engine.run_once()
                 self._send_json({"ok": True, "data": snapshot})
@@ -427,13 +468,20 @@ class Handler(BaseHTTPRequestHandler):
             "report.time": str,
             "alerts.dedup_window_minutes": int,
             "alerts.escalate_after_count": int,
+            # 通道开关与非敏感项
+            "dingtalk.enabled": bool,
+            "dingtalk.keyword": str,
+            "ai.enabled": bool,
+            "ai.base_url": str,
+            "ai.model": str,
+            "ai.desensitize": bool,
         }
         changed = []
         for key, caster in allowed.items():
             if key not in body:
                 continue
             try:
-                value = caster(body[key])
+                value = _as_bool(body[key]) if caster is bool else caster(body[key])
             except (TypeError, ValueError):
                 self._send_error_json("配置项 %s 的值不合法" % key, 400)
                 return
@@ -444,9 +492,101 @@ class Handler(BaseHTTPRequestHandler):
                     return
             self.ctx.cfg.set(key, value)
             changed.append(key)
+
+        # 密钥类：省略或空串表示保持原值，null 表示清除
+        cleared = set()
+        for key in SECRET_FIELDS:
+            if key not in body:
+                continue
+            raw = body[key]
+            if raw is None:
+                self.ctx.cfg.set(key, "")
+                changed.append(key)
+                cleared.add(key)
+                continue
+            text = str(raw).strip()
+            if not text:
+                continue
+            problem = _validate_secret(key, text)
+            if problem:
+                self._send_error_json(problem, 400,
+                                      "改完再点保存；如果不确定该填什么，先点「测试」按钮验证。")
+                return
+            self.ctx.cfg.set(key, text)
+            changed.append(key)
+
+        # 清掉了主密钥就自动关掉对应通道，不能留下"开着但没密钥"的半配状态
+        auto_disabled = []
+        if "dingtalk.webhook" in cleared and self.ctx.cfg.get("dingtalk.enabled", False):
+            self.ctx.cfg.set("dingtalk.enabled", False)
+            changed.append("dingtalk.enabled")
+            auto_disabled.append("钉钉推送")
+        if "ai.api_key" in cleared and self.ctx.cfg.get("ai.enabled", False):
+            self.ctx.cfg.set("ai.enabled", False)
+            changed.append("ai.enabled")
+            auto_disabled.append("AI 研判")
+
+        # 启用但没配密钥：直接拒绝，避免"以为配好了其实没配"
+        if self.ctx.cfg.get("dingtalk.enabled", False) \
+                and not self.ctx.cfg.get("dingtalk.webhook", ""):
+            self._send_error_json("钉钉已启用但没填 webhook", 400,
+                                  "把机器人 Webhook 地址填上，或者先关掉启用开关。")
+            return
+        if self.ctx.cfg.get("ai.enabled", False) and not self.ctx.cfg.get("ai.api_key", ""):
+            self._send_error_json("AI 研判已启用但没填 API Key", 400,
+                                  "把 DeepSeek 的 API Key 填上，或者先关掉启用开关。")
+            return
+
         if changed:
             self.ctx.cfg.save()
-        self._send_json({"ok": True, "changed": changed})
+        self._send_json({"ok": True, "changed": changed,
+                         "auto_disabled": auto_disabled})
+
+    def _handle_test_dingtalk(self, body):
+        """发一条测试消息，验证 webhook 与安全设置是否真的能用。"""
+        sender = self.ctx.engine.sender
+        if not sender.enabled:
+            self._send_error_json(
+                "钉钉推送没启用或没填 webhook", 400,
+                "先在上面的表单里填好机器人 Webhook 并打开启用开关，保存后再测试。")
+            return
+        title = "NetGuard 连通性测试"
+        text = ("### NetGuard 连通性测试\n\n"
+                "如果你在钉钉群里看到这条消息，说明推送通道已经配好。\n\n"
+                "时间：%s" % util.fmt_ts(util.now_ts()))
+        ok, channel, err = sender.send(title, text)
+        if ok:
+            self._send_json({"ok": True, "data": {
+                "pushed": True,
+                "channel": "备用通道" if channel == "backup" else "主通道",
+                "note": "主通道失败，已走备用通道。" if channel == "backup" else "",
+            }})
+            return
+        self._send_error_json(
+            "钉钉没收到这条测试消息", 502,
+            "原因：%s。常见情况：机器人被移出群、关键词和安全设置不匹配、"
+            "webhook 复制漏了字符。" % err)
+
+    def _handle_test_ai(self, body):
+        """用一句最小提示验证 DeepSeek 密钥与地址。"""
+        ai = self.ctx.engine.ai
+        if not ai.enabled:
+            self._send_error_json(
+                "AI 研判没启用或没填 API Key", 400,
+                "先在上面的表单里填好 DeepSeek API Key 并打开启用开关，保存后再测试。")
+            return
+        result = ai._call(
+            "这是一次连通性测试。请只输出 JSON：{\"ok\": true, \"say\": \"一句话问候\"}", 120)
+        if not result:
+            self._send_error_json(
+                "DeepSeek 没有返回可用结果", 502,
+                "原因：%s。常见情况：API Key 填错或已失效、账户余额不足、"
+                "base_url 写错。" % (ai.last_error or "未知错误"))
+            return
+        self._send_json({"ok": True, "data": {
+            "model": self.ctx.cfg.get("ai.model", "deepseek-chat"),
+            "reply": util.truncate(str(result.get("say", "")), 80),
+        }})
 
     # -- 数据读取 ---------------------------------------------------------
     def _devices(self, query):
@@ -521,8 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                 "keyword": cfg.get("dingtalk.keyword", ""),
                 "has_secret": bool(cfg.get("dingtalk.secret", "")),
                 "has_backup": bool(cfg.get("dingtalk.backup_webhook", "")),
-            },
-            "ai": self.ctx.engine.ai.status(),
+            },            "ai": self.ctx.engine.ai.status(),
             "web": {
                 "port": cfg.get("web.port", 8765),
                 "refresh_seconds": cfg.get("web.refresh_seconds", 30),
