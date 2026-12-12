@@ -1,0 +1,164 @@
+{
+  "meta": {
+    "project": "NetGuard",
+    "config_version": 2
+  },
+  "paths": {
+    "data_dir": "data",
+    "log_dir": "logs",
+    "db_file": "data/netguard.db"
+  },
+  "network": {
+    "cidr": "auto",
+    "gateway_ip": "auto",
+    "scan_workers": 64,
+    "ping_timeout_ms": 600,
+    "resolve_hostname": true,
+    "interval_seconds": 60
+  },
+  "whitelist": [],
+  "gateway": {
+    "baseline_mac": ""
+  },
+  "thresholds": {
+    "traffic_surge_bytes": 524288000,
+    "ssh_fail_count": 8,
+    "site_404_count": 20,
+    "site_login_fail_count": 10,
+    "site_cc_requests": 120,
+    "site_5xx_ratio": 0.3,
+    "site_5xx_min_samples": 20
+  },
+  "host": {
+    "enabled": true,
+    "baseline_ports": [],
+    "auth_log_paths": [
+      "/var/log/auth.log",
+      "/var/log/secure"
+    ],
+    "firewall_cmd": "",
+    "bt_panel_paths": [
+      "/www/server/panel",
+      "/www/server/panel/logs",
+      "/www/server/panel/data"
+    ],
+    "cron_paths": [
+      "/etc/crontab",
+      "/etc/cron.d",
+      "/var/spool/cron/crontabs"
+    ],
+    "systemd_timer_dirs": [
+      "/etc/systemd/system",
+      "/usr/lib/systemd/system"
+    ]
+  },
+  "site": {
+    "enabled": true,
+    "log_dirs": [
+      "/www/wwwlogs",
+      "/var/log/nginx"
+    ],
+    "log_files": [],
+    "upload_dir_keywords": [
+      "upload",
+      "uploads",
+      "attachment",
+      "attachments",
+      "file",
+      "files",
+      "image",
+      "images",
+      "media",
+      "tmp"
+    ],
+    "suspicious_paths": [
+      ".env",
+      ".git",
+      ".svn",
+      ".htaccess",
+      "phpmyadmin",
+      "pma",
+      "adminer",
+      "backup",
+      "bak",
+      ".sql",
+      ".zip",
+      ".tar.gz",
+      ".rar",
+      ".7z",
+      "web.config",
+      "config.php.bak",
+      "wp-config.php.bak",
+      "shell",
+      "cmd.php",
+      "eval.php",
+      "assert.php",
+      ".aws",
+      "id_rsa",
+      "phpinfo.php",
+      "info.php",
+      "/actuator",
+      "/.well-known/security.txt"
+    ],
+    "login_path_keywords": [
+      "login",
+      "signin",
+      "sign-in",
+      "admin",
+      "wp-login",
+      "user/login",
+      "auth",
+      "session"
+    ],
+    "disabled_sites": {}
+  },
+  "alerts": {
+    "dedup_window_minutes": 30,
+    "escalate_after_count": 5,
+    "night_start_hour": 23,
+    "night_end_hour": 7,
+    "night_always_push": [
+      "FR-03",
+      "FR-09-LOGIN",
+      "FR-10",
+      "FR-15",
+      "FR-16"
+    ],
+    "retention_days": 180,
+    "public_ip_mask_days": 30
+  },
+  "dingtalk": {
+    "enabled": false,
+    "webhook": "",
+    "keyword": "NetGuard",
+    "secret": "",
+    "backup_webhook": "",
+    "timeout_seconds": 8
+  },
+  "ai": {
+    "enabled": false,
+    "base_url": "https://api.deepseek.com",
+    "api_key": "",
+    "model": "deepseek-chat",
+    "timeout_seconds": 20,
+    "max_tokens": 700,
+    "desensitize": true
+  },
+  "web": {
+    "host": "0.0.0.0",
+    "port": 8765,
+    "password_sha256": "",
+    "session_days": 30,
+    "refresh_seconds": 30
+  },
+  "report": {
+    "time": "07:30",
+    "push_max_chars": 600,
+    "ai_summary_max_chars": 150,
+    "retention_days": 180
+  },
+  "logging": {
+    "level": "INFO",
+    "keep_days": 30
+  }
+}

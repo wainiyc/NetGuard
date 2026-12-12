@@ -1,0 +1,61 @@
+# ---- 密钥与敏感配置（严禁入库）----
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+secrets/
+config/config.json
+config/*.local.json
+config/dingtalk.json
+config/ai.json
+config/auth.json
+
+# ---- 运行数据 ----
+data/
+logs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.pid
+
+# ---- 依赖与构建缓存 ----
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- 打包产物临时目录 ----
+*.spec
+release_tmp/
+tmp/
+
+# ---- 编辑器与系统 ----
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- WorkBuddy ----
+.workbuddy/

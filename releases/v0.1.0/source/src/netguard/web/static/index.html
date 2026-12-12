@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1420">
+<title>NetGuard 家庭网络监测</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- 登录 / 首次设置口令 -->
+<div id="login" class="login hidden">
+  <div class="login-card">
+    <div class="login-brand">NetGuard</div>
+    <div class="login-sub" id="loginSub">家庭网络入侵监测</div>
+    <form id="loginForm" autocomplete="off">
+      <label class="field-label" for="password" id="passwordLabel">访问口令</label>
+      <input id="password" type="password" class="input" placeholder="请输入口令" autocomplete="current-password">
+      <div class="login-hint" id="loginHint"></div>
+      <button type="submit" class="btn btn-primary btn-block" id="loginBtn">进入看板</button>
+    </form>
+    <div class="login-error hidden" id="loginError"></div>
+  </div>
+</div>
+
+<!-- 主体 -->
+<div id="app" class="app hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-name">NetGuard</span>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-page="overview"><span class="nav-ico">◉</span>总览</button>
+      <button class="nav-item" data-page="devices"><span class="nav-ico">▤</span>设备</button>
+      <button class="nav-item" data-page="alerts"><span class="nav-ico">⚑</span>告警</button>
+      <button class="nav-item" data-page="logs"><span class="nav-ico">⌕</span>日志检索</button>
+      <button class="nav-item" data-page="reports"><span class="nav-ico">▦</span>日报</button>
+      <button class="nav-item" data-page="whitelist"><span class="nav-ico">✓</span>白名单</button>
+      <button class="nav-item" data-page="settings"><span class="nav-ico">⚙</span>设置</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="ver" id="ver">v0.1.0</div>
+      <button class="btn btn-ghost btn-sm" id="logoutBtn">退出</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- 断线标黄（FR-29） -->
+    <div id="outageBanner" class="banner banner-warn hidden"></div>
+
+    <header class="topbar">
+      <button class="btn btn-ghost btn-sm menu-btn" id="menuBtn" aria-label="菜单">☰</button>
+      <h1 class="page-title" id="pageTitle">总览</h1>
+      <div class="topbar-right">
+        <span class="updated" id="updated">加载中…</span>
+        <button class="btn btn-ghost btn-sm" id="refreshBtn">刷新</button>
+      </div>
+    </header>
+
+    <section class="page" id="page-overview"></section>
+    <section class="page hidden" id="page-devices"></section>
+    <section class="page hidden" id="page-alerts"></section>
+    <section class="page hidden" id="page-logs"></section>
+    <section class="page hidden" id="page-reports"></section>
+    <section class="page hidden" id="page-whitelist"></section>
+    <section class="page hidden" id="page-settings"></section>
+  </main>
+</div>
+
+<!-- 二次确认弹窗 -->
+<div id="confirm" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title" id="confirmTitle">确认操作</div>
+    <div class="modal-body" id="confirmBody"></div>
+    <div class="modal-input-wrap hidden" id="confirmInputWrap">
+      <input id="confirmInput" class="input" placeholder="">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="confirmCancel">取消</button>
+      <button class="btn btn-primary" id="confirmOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 撤销条 -->
+<div id="toast" class="toast hidden">
+  <span id="toastText"></span>
+  <button class="btn btn-ghost btn-sm" id="toastUndo">撤销</button>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

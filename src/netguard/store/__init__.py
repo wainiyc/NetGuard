@@ -1,0 +1,7 @@
+# -*- coding: utf-8 -*-
+"""事件库包。"""
+from .db import (  # noqa: F401
+    LEVEL_HIGH, LEVEL_INFO, LEVEL_NAMES, LEVEL_NOTICE,
+    NOTIFY_BACKUP, NOTIFY_FAILED, NOTIFY_PENDING, NOTIFY_SENT,
+    NOTIFY_SKIPPED_DEDUP, NOTIFY_SKIPPED_NIGHT, Store,
+)
